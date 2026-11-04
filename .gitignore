@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+# JavaScript / frontend
+node_modules/
+dist/
+build/
+# Secrets / environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+# Logs and generated data
+*.log
+coverage/
+*.tmp
+# Large runtime recordings (keep intentional examples separately)
+*.mp4
+*.avi
+*.bag

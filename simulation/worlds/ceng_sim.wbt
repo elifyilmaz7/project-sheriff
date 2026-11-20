@@ -1,0 +1,19 @@
+#VRML_SIM R2025a utf8
+
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackground.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/floors/protos/Floor.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/vehicles/protos/range_rover/RangeRoverSportSVRSimple.proto"
+
+WorldInfo {
+}
+Viewpoint {
+  orientation -0.03618267630299625 -0.026342873244327106 0.998997931411665 3.705945321847313
+  position 11.726126883916713 7.747151554992108 2.7071343122697966
+}
+TexturedBackground {
+}
+Floor {
+  size 200 200
+}
+RangeRoverSportSVRSimple {
+}

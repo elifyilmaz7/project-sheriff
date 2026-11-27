@@ -10,8 +10,8 @@ WorldInfo {
   basicTimeStep 16
 }
 Viewpoint {
-  orientation -0.002275128782956982 -0.9987550611857258 0.04983123061813867 6.191821722986517
-  position -85.98979955347639 28.434495816901702 5.461446348496427
+  orientation -0.08961957135508665 -0.5839701350989912 0.8068129980005261 5.9072509969935005
+  position -90.42955407129273 33.88748291336715 8.839202320025242
 }
 TexturedBackground {
   texture "empty_office"
@@ -53,6 +53,7 @@ SolidBox {
 RangeRoverSportSVRSimple {
   translation -39.98 28.54 0.4
   name "outlaw"
+  controller "outlaw_controller"
   sensorsSlotRear [
     SolidBox {
       translation -0.04 0 0.35
@@ -94,6 +95,146 @@ SolidPipe {
 Robot {
   translation -56.38 23.99 0.35
   children [
+    HingeJoint {
+      jointParameters HingeJointParameters {
+        axis 0 1 0
+        anchor 1 -1 0
+      }
+      device [
+        PositionSensor {
+          name "FR_drive_encoder"
+        }
+        RotationalMotor {
+          name "FR_drive_motor"
+        }
+      ]
+      endPoint Solid {
+        translation 1 -1 0
+        rotation 1 0 0 1.5708
+        children [
+          Shape {
+            appearance PBRAppearance {
+            }
+            geometry Cylinder {
+              height 0.25
+              radius 0.35
+            }
+          }
+        ]
+        name "FR_wheel"
+        boundingObject Cylinder {
+          height 0.25
+          radius 0.35
+        }
+        physics Physics {
+        }
+      }
+    }
+    HingeJoint {
+      jointParameters HingeJointParameters {
+        axis 0 1 0
+        anchor -1 1 0
+      }
+      device [
+        PositionSensor {
+          name "BL_drive_encoder"
+        }
+        RotationalMotor {
+          name "BL_drive_motor"
+        }
+      ]
+      endPoint Solid {
+        translation -1 1 0
+        rotation 1 0 0 1.5708
+        children [
+          Shape {
+            appearance PBRAppearance {
+            }
+            geometry Cylinder {
+              height 0.25
+              radius 0.35
+            }
+          }
+        ]
+        name "BL_wheel"
+        boundingObject Cylinder {
+          height 0.25
+          radius 0.35
+        }
+        physics Physics {
+        }
+      }
+    }
+    HingeJoint {
+      jointParameters HingeJointParameters {
+        axis 0 1 0
+        anchor -1 -1 0
+      }
+      device [
+        PositionSensor {
+          name "BR_drive_encoder"
+        }
+        RotationalMotor {
+          name "BR_drive_motor"
+        }
+      ]
+      endPoint Solid {
+        translation -1 -1 0
+        rotation 1 0 0 1.5708
+        children [
+          Shape {
+            appearance PBRAppearance {
+            }
+            geometry Cylinder {
+              height 0.25
+              radius 0.35
+            }
+          }
+        ]
+        name "BR_wheel"
+        boundingObject Cylinder {
+          height 0.25
+          radius 0.35
+        }
+        physics Physics {
+        }
+      }
+    }
+    HingeJoint {
+      jointParameters HingeJointParameters {
+        axis 0 1 0
+        anchor 1 1 0
+      }
+      device [
+        PositionSensor {
+          name "FL_drive_encoder"
+        }
+        RotationalMotor {
+          name "FL_drive_motor"
+        }
+      ]
+      endPoint Solid {
+        translation 1 1 0
+        rotation 1 0 0 1.5708
+        children [
+          Shape {
+            appearance PBRAppearance {
+            }
+            geometry Cylinder {
+              height 0.25
+              radius 0.35
+            }
+          }
+        ]
+        name "FL_wheel"
+        boundingObject Cylinder {
+          height 0.25
+          radius 0.35
+        }
+        physics Physics {
+        }
+      }
+    }
     DistanceSensor {
       translation 1.42 -0.5 0.15
       rotation 0 0 1 -0.6109
@@ -174,232 +315,6 @@ Robot {
         }
       ]
     }
-    HingeJoint {
-      jointParameters HingeJointParameters {
-        axis 0 0 1
-        anchor 1 1 0
-      }
-      device [
-        RotationalMotor {
-          name "FL_steer_motor"
-          minPosition -0.6
-          maxPosition 0.6
-        }
-      ]
-      endPoint Solid {
-        translation 1 1 0
-        children [
-          HingeJoint {
-            jointParameters HingeJointParameters {
-              axis 0 1 0
-            }
-            device [
-              PositionSensor {
-                name "FL_drive_encoder"
-              }
-              RotationalMotor {
-                name "FL_drive_motor"
-              }
-            ]
-            endPoint Solid {
-              rotation 1 0 0 1.5708
-              children [
-                Shape {
-                  appearance PBRAppearance {
-                  }
-                  geometry Cylinder {
-                    height 0.25
-                    radius 0.35
-                  }
-                }
-              ]
-              boundingObject Cylinder {
-                height 0.25
-                radius 0.35
-              }
-              physics Physics {
-              }
-            }
-          }
-        ]
-        name "FL_wheel"
-        boundingObject Sphere {
-          radius 0.1
-        }
-        physics Physics {
-        }
-      }
-    }
-    HingeJoint {
-      jointParameters HingeJointParameters {
-        axis 0 0 1
-        anchor -1 -1 0
-      }
-      device [
-        RotationalMotor {
-          name "BR_steer_motor"
-          minPosition -0.6
-          maxPosition 0.6
-        }
-      ]
-      endPoint Solid {
-        translation -1 -1 0
-        children [
-          HingeJoint {
-            jointParameters HingeJointParameters {
-              axis 0 1 0
-              anchor -1 -1 0
-            }
-            device [
-              PositionSensor {
-                name "BR_drive_encoder"
-              }
-              RotationalMotor {
-                name "BR_drive_motor"
-              }
-            ]
-            endPoint Solid {
-              rotation 1 0 0 1.5708
-              children [
-                Shape {
-                  appearance PBRAppearance {
-                  }
-                  geometry Cylinder {
-                    height 0.25
-                    radius 0.35
-                  }
-                }
-              ]
-              boundingObject Cylinder {
-                height 0.25
-                radius 0.35
-              }
-              physics Physics {
-              }
-            }
-          }
-        ]
-        name "BR_wheel"
-        boundingObject Sphere {
-          radius 0.1
-        }
-        physics Physics {
-        }
-      }
-    }
-    HingeJoint {
-      jointParameters HingeJointParameters {
-        axis 0 0 1
-        anchor -1 1 0
-      }
-      device [
-        RotationalMotor {
-          name "BL_steer_motor"
-          minPosition -0.6
-          maxPosition 0.6
-        }
-      ]
-      endPoint Solid {
-        translation -1 1 0
-        children [
-          HingeJoint {
-            jointParameters HingeJointParameters {
-              axis 0 1 0
-            }
-            device [
-              PositionSensor {
-                name "BL_drive_encoder"
-              }
-              RotationalMotor {
-                name "BL_drive_motor"
-              }
-            ]
-            endPoint Solid {
-              rotation 1 0 0 1.5708
-              children [
-                Shape {
-                  appearance PBRAppearance {
-                  }
-                  geometry Cylinder {
-                    height 0.25
-                    radius 0.35
-                  }
-                }
-              ]
-              boundingObject Cylinder {
-                height 0.25
-                radius 0.35
-              }
-              physics Physics {
-              }
-            }
-          }
-        ]
-        name "BL_wheel"
-        boundingObject Sphere {
-          radius 0.1
-        }
-        physics Physics {
-        }
-      }
-    }
-    HingeJoint {
-      jointParameters HingeJointParameters {
-        axis 0 0 1
-        anchor 1 -1 0
-      }
-      device [
-        RotationalMotor {
-          name "FR_steer_motor"
-          minPosition -0.6
-          maxPosition 0.6
-        }
-      ]
-      endPoint Solid {
-        translation 1 -1 0
-        children [
-          HingeJoint {
-            jointParameters HingeJointParameters {
-              axis 0 1 0
-              anchor 1 -1 0
-            }
-            device [
-              PositionSensor {
-                name "FR_drive_encoder"
-              }
-              RotationalMotor {
-                name "FR_drive_motor"
-              }
-            ]
-            endPoint Solid {
-              rotation 1 0 0 1.5708
-              children [
-                Shape {
-                  appearance PBRAppearance {
-                  }
-                  geometry Cylinder {
-                    height 0.25
-                    radius 0.35
-                  }
-                }
-              ]
-              boundingObject Cylinder {
-                height 0.25
-                radius 0.35
-              }
-              physics Physics {
-              }
-            }
-          }
-        ]
-        name "FR_wheel"
-        boundingObject Sphere {
-          radius 0.1
-        }
-        physics Physics {
-        }
-      }
-    }
   ]
   name "sheriff"
   boundingObject Pose {
@@ -414,4 +329,5 @@ Robot {
     density -1
     mass 150
   }
+  controller "sheriff_controller"
 }

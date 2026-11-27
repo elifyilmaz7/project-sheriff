@@ -1,112 +1,164 @@
 # Project SHERIFF 🚓
 
-**An autonomous pursuit rover project by Vanguard Systems**
+**Autonomous Police Rover | Vanguard Systems**
 
-> **Status:** Early development / initial project structure. This repository reflects the team's initial project report dated October 16, 2026. Hardware specifications, software interfaces, and implementation details may change during development.
+Gebze Technical University · CSE 396 – Computer Engineering Project
+
+> **Status:** Active development. The architecture below follows the November 2026 module documentation. Planned capabilities and validation targets are not verified implementation results.
 
 ## Overview
 
-Project SHERIFF is a small-scale autonomous police rover designed to detect, pursue, and complete a simulated capture of a remote-controlled target vehicle named **OUTLAW**. SHERIFF uses a camera and onboard processing to track its target while responding to obstacles. A connected center is intended to monitor vehicle data and provide visualization and digital-twin views.
+Project SHERIFF is a small-scale autonomous rover designed to detect and track a remote-controlled target vehicle named **OUTLAW** in a controlled educational environment. The system combines computer vision, onboard control, embedded hardware, telemetry, a monitoring dashboard and simulation.
 
-The project's main idea is **See → Decide → Drive → Capture**.
+The core onboard loop is **Detect → Decide → Drive**. The ground station provides monitoring, mission recording and operator controls without replacing the onboard real-time control loop.
 
-## System architecture
+## System Architecture
 
-```text
-OUTLAW (remote-controlled target)
-              |
-              v
-SHERIFF Camera -> Image Processing -> Control -> Motors
-                                         |
-                                    Communication
-                                         |
-                                       Server
-                                         |
-                                   Visualization (UI)
-
-Simulation / Digital Twin <----> development, verification and visualization
+```mermaid
+flowchart LR
+    HW[MOD-HW · Hardware] -->|Camera frames| IP[MOD-IP · Image Processing]
+    IP -->|Detection data| CTRL[MOD-CTRL · Control]
+    HW -->|Sensor feedback| CTRL
+    CTRL -->|Actuator commands| HW
+    IP --> SRV[MOD-SRV · Server]
+    HW --> SRV
+    CTRL --> SRV
+    SRV <-->|Telemetry and commands| UI[MOD-UI · Visualization]
+    SIM[MOD-SIM · Simulation] -.->|Virtual inputs and validation| IP
+    SIM -.-> CTRL
 ```
 
-The camera-to-control-to-motors loop is intended to run onboard; server and visualization support monitoring rather than replacing the rover's real-time decision loop.
+Communication is integrated into the Server and Hardware modules rather than maintained as a separate module. The Raspberry Pi hosts onboard processing and the vehicle-side network link; the ESP32 handles embedded sensing and actuation. The Server provides WebSocket communication and mission storage.
 
-## Project modules
+## Project Modules
 
-| Module | Purpose | Folder |
-|---|---|---|
-| Hardware | Chassis, motors, power, sensors and camera integration | [`hardware/`](hardware/) |
-| Image Processing | Target detection and image-based position estimation | [`image-processing/`](image-processing/) |
-| Control | Steering, speed and obstacle-avoidance decisions | [`control/`](control/) |
-| Communication | Wireless data exchange between rover and center | [`communication/`](communication/) |
-| Server | Receive and process rover data for the center | [`server/`](server/) |
-| Visualization (UI) | Display live vehicle state and telemetry | [`visualization/`](visualization/) |
-| Simulation Environment | Digital twin and virtual testing | [`simulation/`](simulation/) |
+| ID | Module | Responsibility | Directory |
+|---|---|---|---|
+| MOD-IP | Image Processing | Camera processing, YOLOv10 detection and Kalman filtering | [image-processing/](image-processing/) |
+| MOD-CTRL | Control | PID control, mission state and obstacle avoidance | [control/](control/) |
+| MOD-HW | Hardware | ESP32 firmware, sensors, actuators and hardware safety mechanisms | [hardware/](hardware/) |
+| MOD-SRV | Server | Data validation, vehicle connection, telemetry, commands and mission storage | [server/](server/) |
+| MOD-UI | Visualization | Live dashboard, digital twin and mission monitoring | [visualization/](visualization/) |
+| MOD-SIM | Simulation | Webots environment and offline validation | [simulation/](simulation/) |
 
-## Proposed repository layout
+## Repository Structure
+
+The following is the target organization. Test and workflow directories are added as their implementations become available.
 
 ```text
 project-sheriff/
-├── README.md
-├── CONTRIBUTING.md
-├── .gitignore
-├── docs/
-│   ├── README.md
-│   ├── architecture.md
-│   ├── milestones.md
-│   ├── integration.md
-│   └── reports/
-│       └── Project_SHERIFF_Report_initial.pdf
-├── hardware/
+├── .github/
+│   └── workflows/
 ├── image-processing/
+│   ├── README.md
+│   └── tests/
 ├── control/
-├── communication/
+│   ├── README.md
+│   ├── pid.py
+│   └── tests/
+├── hardware/
+│   ├── README.md
+│   └── tests/
 ├── server/
+│   ├── README.md
+│   ├── schemas.py
+│   ├── validator.py
+│   └── tests/
 ├── visualization/
+│   ├── README.md
+│   └── tests/
 ├── simulation/
-└── tests/
+│   ├── README.md
+│   ├── worlds/
+│   └── tests/
+├── tests/
+│   ├── integration/
+│   └── fixtures/
+├── docs/
+│   └── reports/
+├── requirements.txt
+├── requirements-dev.txt
+├── CONTRIBUTING.md
+└── README.md
 ```
 
-Every module contains a README explaining its scope and where implementation files can be added. The directory names are organizational suggestions, not finalized technology choices.
+## Testing and Code Analysis
 
-## Mission flow
+Each module should be independently testable without waiting for other modules to be completed. Module teams maintain their own tests and use mock inputs or fixtures where appropriate. Shared integration tests belong in `tests/integration/`.
 
-1. **Acquire:** Find the target in the camera image.
-2. **Pursuit:** Keep tracking and approaching the target.
-3. **Approach:** Reduce speed as the target appears closer.
-4. **Align:** Align the rover with the target.
-5. **Document:** Record the simulated capture event.
-6. **Notify:** Raise an alert (e.g., lights/siren in the physical design).
+| Module | Verification scope |
+|---|---|
+| MOD-IP | Detection accuracy, robustness and inference performance |
+| MOD-CTRL | PID behavior, boundary conditions and safe stopping |
+| MOD-HW | Sensor interfaces, firmware checks and hardware fail-safe verification |
+| MOD-SRV | Schema validation, connection handling, command acknowledgements and storage |
+| MOD-UI | Telemetry rendering, dashboard behavior and connection status |
+| MOD-SIM | Simulation scenarios and offline algorithm validation |
 
-This sequence is described in the initial simulation report; it is not a claim that physical-vehicle integration is complete.
+### Planned analysis tools
 
-## Getting started
+| Tool | Purpose |
+|---|---|
+| Ruff | Python static analysis and linting |
+| Bandit | Python security checks |
+| Pytest | Automated Python tests |
+| pytest-cov | Python test coverage reports |
+| GitHub Actions | Automated checks on pushes and pull requests |
 
-1. Clone the repository.
-   ```bash
-   git clone https://github.com/YOUR-ORG/project-sheriff.git
-   cd project-sheriff
-   ```
-2. Read [`docs/architecture.md`](docs/architecture.md) and the relevant module README.
-3. Follow [`CONTRIBUTING.md`](CONTRIBUTING.md) before adding code.
-4. Add module-specific setup instructions and dependency files when the technology stack has been agreed on.
+Firmware, UI and simulation checks will use module-specific tools as their environments are established. Physical hardware checks and device-specific benchmarks must be recorded separately from ordinary CI results.
 
-**Note:** The clone URL is a placeholder. Replace `YOUR-ORG` with the actual GitHub owner.
+Analysis tools and coverage reporting are planned; their presence in this README does not mean they are already configured or passing.
+
+## Getting Started
+
+```bash
+git clone https://github.com/elifyilmaz7/project-sheriff.git
+cd project-sheriff
+python -m venv .venv
+```
+
+Activate the virtual environment:
+
+```powershell
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+```
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+Install the current Python dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Once the development dependencies and tests are added, install and run them using the instructions in the relevant module README.
 
 ## Documentation
 
 - [Initial project report](docs/reports/Project_SHERIFF_Report_initial.pdf)
+- Updated module documentation: `SHERIFF_Module_Documentation_Updated.pdf` (to be added under `docs/reports/`).
 - [Architecture and data flow](docs/architecture.md)
 - [Integration decisions and interfaces](docs/integration.md)
 - [Milestones and open decisions](docs/milestones.md)
 - [Contribution guide](CONTRIBUTING.md)
 
+The updated module documentation takes precedence where earlier project documents differ.
+
+## Contributing
+
+Work on a dedicated branch, keep changes within the relevant module, add tests for new behavior, and open a pull request for review. Use the module IDs (MOD-IP, MOD-CTRL, MOD-HW, MOD-SRV, MOD-UI, MOD-SIM) to identify tasks and test responsibilities. See [CONTRIBUTING.md](CONTRIBUTING.md) for the existing contribution guidelines.
+
 ## Team
 
-Developed by **Vanguard Systems**, a ten-person team:
+Developed by **Vanguard Systems**:
 
 Altan Berdan Taşçıoğlu · Ayşe Durmaz · Barış Kaya · Elif Yılmaz · Emine Türkmen · Harsha Kumari Ramnani · Mehmet Ali Gür · Muhammet Fatih Albayın · Ozan Ocak · Umme Hani
 
-Module assignments are recorded in the initial report and can evolve as the work progresses.
+## Project Status
 
-## Project status and credits
+This repository contains an educational engineering project in active development. Simulation results, proposed specifications and physical test results should be clearly distinguished in all reports.
 
-This is an educational engineering project in active development. The preliminary report includes simulation results, assumptions, and a representative rover illustration; these should not be presented as verified physical tests or a finalized hardware build. See the included report for details.

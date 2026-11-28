@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import time
 import logging
 
@@ -23,7 +24,8 @@ PING_INTERVAL_S = 2.0           # how often we ping the vehicle for RTT
 STOP_RETRY_S = 0.25             # STOP is resent every 250 ms until acked
 ACK_TIMEOUT_S = 1.0             # UI shows "not confirmed" after this
 PENDING_CLEANUP_S = 30.0        # forget unacked commands after this
-ACCESS_KEY = "sheriff2026"      # simple key checked on vehicle connect
+UI_THROTTLE_EVERY = 3           # send every Nth telemetry to UI (1=30Hz, 3=10Hz)
+ACCESS_KEY = os.environ.get("SHERIFF_KEY", "sheriff2026")  # from env, fallback to default
 
 
 # Tracks the single vehicle WebSocket and its last-seen time
@@ -117,17 +119,21 @@ class LinkMonitor:
         self.ui = ui
         self.loss = loss
         self._running = False
+        self._tasks: list[asyncio.Task] = []    # tracked so they can be cancelled
         self._ping_id = 0
         self._ping_time = 0.0
         self.rtt_ms: Optional[float] = None
 
     async def start(self):
         self._running = True
-        asyncio.create_task(self._heartbeat_loop())
-        asyncio.create_task(self._ping_loop())
+        self._tasks.append(asyncio.create_task(self._heartbeat_loop()))
+        self._tasks.append(asyncio.create_task(self._ping_loop()))
 
     def stop(self):
         self._running = False
+        for t in self._tasks:
+            t.cancel()
+        self._tasks.clear()
 
     # Build the link status message sent to the UI
     def _link_msg(self, status: str) -> dict:
@@ -174,6 +180,7 @@ class CommandHandler:
         self.ui = ui
         self.pending: dict[int, dict] = {}      # cmd_id -> info
         self._retry_tasks: dict[int, asyncio.Task] = {}
+        self._timeout_tasks: list[asyncio.Task] = []    # tracked for cleanup
 
     # Send a validated command to the vehicle
     async def send(self, result: Result):
@@ -192,7 +199,8 @@ class CommandHandler:
             self._retry_tasks[cmd_id] = task
 
         # after 1 second, warn the UI if still unacked
-        asyncio.create_task(self._timeout(cmd_id))
+        t = asyncio.create_task(self._timeout(cmd_id))
+        self._timeout_tasks.append(t)
 
     # Vehicle confirmed a command; stop retrying and tell the UI
     async def handle_ack(self, ack: Ack):
@@ -228,12 +236,17 @@ class CommandHandler:
         now = time.time()
         for cid in [c for c, v in self.pending.items() if now - v["time"] > PENDING_CLEANUP_S]:
             self.pending.pop(cid, None)
+        # also clean up finished timeout tasks
+        self._timeout_tasks = [t for t in self._timeout_tasks if not t.done()]
 
     # Cancel all pending retries and clear the queue (called on vehicle reconnect)
     def cancel_all(self):
         for task in self._retry_tasks.values():
             task.cancel()
         self._retry_tasks.clear()
+        for t in self._timeout_tasks:
+            t.cancel()
+        self._timeout_tasks.clear()
         self.pending.clear()
 
 
@@ -278,6 +291,7 @@ class State:
         self.phases = PhaseTracker()
         self.last_telemetry: Optional[dict] = None  # sent to newly connected UIs
         self._cleanup_task: Optional[asyncio.Task] = None
+        self.telemetry_count = 0    # used for 10 Hz UI throttling
 
     # Periodic cleanup of old pending commands
     async def start_cleanup(self):
@@ -302,6 +316,8 @@ async def lifespan(app: FastAPI):
     log.info("Server started on ws://0.0.0.0:8000")
     yield
     state.monitor.stop()
+    if state._cleanup_task:
+        state._cleanup_task.cancel()
     log.info("Server stopped")
 
 
@@ -331,12 +347,15 @@ async def vehicle_ws(ws: WebSocket):
     try:
         while True:
             raw = await ws.receive_text()
-            state.vehicle.touch()
 
+            # validate first, only touch() if the message is good
             result = state.validator.check_vehicle(raw)
             if not result.ok:
-                log.debug(f"Rejected: {result.reason} — {result.detail}")
+                log.warning(f"Rejected: {result.reason} — {result.detail}")
                 continue
+
+            # message is valid -> reset the silence timer
+            state.vehicle.touch()
 
             msg = result.message
             mt = result.msg_type
@@ -349,11 +368,16 @@ async def vehicle_ws(ws: WebSocket):
                 state.phases.update(msg.phase, msg.t)
                 state.last_telemetry = msg.model_dump()
                 # TODO: save to SQLite when storage.py (Part 4) is ready
-                await state.ui.broadcast(state.last_telemetry)
+
+                # 10 Hz throttle: send every Nth telemetry to UI, skip the rest
+                state.telemetry_count += 1
+                if state.telemetry_count % UI_THROTTLE_EVERY == 0:
+                    await state.ui.broadcast(state.last_telemetry)
 
             elif mt == "event":
                 log.info(f"EVENT: {msg.event.value} @ t={msg.t:.1f}s phase={msg.phase.value}")
                 # TODO: save to SQLite when storage.py (Part 4) is ready
+                # events are always sent immediately, never throttled
                 await state.ui.broadcast(msg.model_dump())
 
             elif mt == "heartbeat":
@@ -370,15 +394,23 @@ async def vehicle_ws(ws: WebSocket):
     except Exception as e:
         log.error(f"Vehicle error: {e}")
     finally:
-        state.vehicle.connected = False
-        state.vehicle.ws = None
-        await state.ui.broadcast(state.monitor._link_msg("LINK_LOST"))
+        # only clear if this is still the active connection (not a stale one)
+        if state.vehicle.ws is ws:
+            state.vehicle.connected = False
+            state.vehicle.ws = None
+            await state.ui.broadcast(state.monitor._link_msg("LINK_LOST"))
 
 
-# ── UI WebSocket: ws://<ip>:8000/ws/ui ──
+# ── UI WebSocket: ws://<ip>:8000/ws/ui?key=sheriff2026 ──
 
 @app.websocket("/ws/ui")
 async def ui_ws(ws: WebSocket):
+    # reject UI connections without the access key (same rule as vehicle)
+    if ws.query_params.get("key", "") != ACCESS_KEY:
+        await ws.close(code=4003, reason="bad key")
+        log.warning("UI rejected: bad key")
+        return
+
     await ws.accept()
     state.ui.add(ws)
 
@@ -447,4 +479,4 @@ async def status():
 # python -m server.server
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server.server:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("server.server:app", host="0.0.0.0", port=8000)

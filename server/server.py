@@ -24,7 +24,7 @@ PING_INTERVAL_S = 2.0           # how often we ping the vehicle for RTT
 STOP_RETRY_S = 0.25             # STOP is resent every 250 ms until acked
 ACK_TIMEOUT_S = 1.0             # UI shows "not confirmed" after this
 PENDING_CLEANUP_S = 30.0        # forget unacked commands after this
-UI_THROTTLE_EVERY = 3           # send every Nth telemetry to UI (1=30Hz, 3=10Hz)
+UI_THROTTLE_EVERY = 1           # send every Nth telemetry to UI (1=30Hz, 3=10Hz)
 ACCESS_KEY = os.environ.get("SHERIFF_KEY", "sheriff2026")  # from env, fallback to default
 
 

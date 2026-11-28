@@ -1,0 +1,22 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #0f172a; color: #e2e8f0; font-family: system-ui, sans-serif; }
+.app-shell { display: flex; flex-direction: column; height: 100vh; }
+.top-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 16px; background: #1e293b; border-bottom: 1px solid #334155;
+}
+.controls { display: flex; gap: 10px; align-items: center; }
+.badge { padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 700; }
+.badge.ok { background: #065f46; color: #6ee7b7; }
+.badge.danger { background: #991b1b; color: #fecaca; }
+.badge.phase { background: #1d4ed8; color: #bfdbfe; }
+button { padding: 6px 12px; border: none; border-radius: 4px; cursor: pointer; background: #334155; color: #fff; }
+.stop-btn { background: #dc2626; font-weight: 800; }
+.grid-layout {
+  flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+  gap: 10px; padding: 10px; overflow: hidden;
+}
+.panel-card {
+  background: #1e293b; border: 1px solid #334155; border-radius: 6px;
+  padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px;
+}

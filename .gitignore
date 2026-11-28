@@ -27,3 +27,6 @@ coverage/
 *.mp4
 *.avi
 *.bag
+# Visualization (MOD-UI)
+visualization/node_modules/
+visualization/dist/

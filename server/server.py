@@ -110,6 +110,8 @@ class LossCounter:
     # Call when the vehicle reconnects so old seq numbers don't cause false gaps
     def reset(self):
         self.expected.clear()
+        self.received = 0
+        self.lost = 0
 
 
 # Monitors the vehicle link and measures round-trip latency

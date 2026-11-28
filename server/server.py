@@ -10,22 +10,37 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from server.schemas import Ack, Pong, Link, Phase
+from server.schemas import Ack, Pong, Link, Phase, EventName
 from server.validator import Validator, Result
+from server.storage import Storage                  # [Part 4]
+from server.history import add_history_routes       # [Part 4]
+
+import ipaddress
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("sheriff-server")
 
 
+# doc 4.8: "Commands are accepted only from the local network with a simple access key"
+def is_local(client_host: str) -> bool:
+    """Check if the client is on a private or loopback network."""
+    try:
+        addr = ipaddress.ip_address(client_host)
+        return addr.is_private or addr.is_loopback
+    except ValueError:
+        return False
+
+
 # Settings that control timing and security
 LINK_TIMEOUT_S = 3.0            # no data for this long -> LINK_LOST
-LINK_CHECK_INTERVAL_S = 1.0     # how often we check the heartbeat
+LINK_CHECK_INTERVAL_S = 0.25    # how often we check the heartbeat (keeps LINK_LOST within 3s)
 PING_INTERVAL_S = 2.0           # how often we ping the vehicle for RTT
 STOP_RETRY_S = 0.25             # STOP is resent every 250 ms until acked
 ACK_TIMEOUT_S = 1.0             # UI shows "not confirmed" after this
 PENDING_CLEANUP_S = 30.0        # forget unacked commands after this
 UI_THROTTLE_EVERY = 1           # send every Nth telemetry to UI (1=30Hz, 3=10Hz)
 ACCESS_KEY = os.environ.get("SHERIFF_KEY", "sheriff2026")  # from env, fallback to default
+DB_DEFAULT = "sheriff.db"       # [Part 4] database file, can be changed with the SHERIFF_DB env variable
 
 
 # Tracks the single vehicle WebSocket and its last-seen time
@@ -116,10 +131,11 @@ class LossCounter:
 
 # Monitors the vehicle link and measures round-trip latency
 class LinkMonitor:
-    def __init__(self, vehicle: VehicleConn, ui: UIPool, loss: LossCounter):
+    def __init__(self, vehicle: VehicleConn, ui: UIPool, loss: LossCounter, storage: Optional[Storage] = None):
         self.vehicle = vehicle
         self.ui = ui
         self.loss = loss
+        self.storage = storage      # [Part 4] outages are marked in the database
         self._running = False
         self._tasks: list[asyncio.Task] = []    # tracked so they can be cancelled
         self._ping_id = 0
@@ -154,6 +170,7 @@ class LinkMonitor:
                 self.vehicle.link_lost = True
                 log.warning(f"LINK_LOST ({silence:.1f}s silence)")
                 await self.ui.broadcast(self._link_msg("LINK_LOST"))
+                self.mark_outage()                                   # [Part 4]
 
             elif not self.vehicle.link_lost:
                 # everything fine -> send periodic status
@@ -168,6 +185,15 @@ class LinkMonitor:
             self._ping_id += 1
             self._ping_time = time.time()
             await self.vehicle.send({"type": "ping", "id": self._ping_id})
+
+    # [Part 4] Marks the start / end of an outage in the database (document 4.3)
+    def mark_outage(self):
+        if self.storage:
+            self.storage.mark_link("LINK_LOST", loss_rate=self.loss.rate, rtt_ms=self.rtt_ms)
+
+    def mark_restored(self, t: float):
+        if self.storage and self.storage.outage_open:
+            self.storage.mark_link("CONNECTED", t=t, loss_rate=self.loss.rate, rtt_ms=self.rtt_ms)
 
     # Called when a pong arrives; computes round-trip time
     def handle_pong(self, pong: Pong):
@@ -241,15 +267,21 @@ class CommandHandler:
         # also clean up finished timeout tasks
         self._timeout_tasks = [t for t in self._timeout_tasks if not t.done()]
 
-    # Cancel all pending retries and clear the queue (called on vehicle reconnect)
-    def cancel_all(self):
+    # Cancel retry loops and return any unacked STOP commands (they must survive reconnect)
+    def cancel_all(self) -> list[dict]:
         for task in self._retry_tasks.values():
             task.cancel()
         self._retry_tasks.clear()
         for t in self._timeout_tasks:
             t.cancel()
         self._timeout_tasks.clear()
+        # collect unacked STOPs before clearing — doc says STOP is repeated until acked
+        unacked_stops = [
+            info["data"] for info in self.pending.values()
+            if not info["acked"] and info["data"].get("action") == "STOP"
+        ]
         self.pending.clear()
+        return unacked_stops
 
 
 # Mirrors the vehicle's FSM phase and records time spent in each one
@@ -288,7 +320,8 @@ class State:
         self.vehicle = VehicleConn()
         self.ui = UIPool()
         self.loss = LossCounter()
-        self.monitor = LinkMonitor(self.vehicle, self.ui, self.loss)
+        self.storage = Storage(os.environ.get("SHERIFF_DB", DB_DEFAULT))       # [Part 4]
+        self.monitor = LinkMonitor(self.vehicle, self.ui, self.loss, self.storage)
         self.commands = CommandHandler(self.vehicle, self.ui)
         self.phases = PhaseTracker()
         self.last_telemetry: Optional[dict] = None  # sent to newly connected UIs
@@ -304,6 +337,18 @@ class State:
             await asyncio.sleep(PENDING_CLEANUP_S)
             self.commands.cleanup()
 
+    # [Part 4] Mission records follow the acks (document 4.2):
+    # START_MISSION acknowledged -> a new mission starts recording; STOP acknowledged -> it is saved.
+    async def update_mission(self, action: Optional[str], ok: bool):
+        if not ok:
+            return
+        if action == "START_MISSION" and self.storage.mission_id is None:
+            mid = await self.storage.start_mission(time.strftime("mission %Y-%m-%d %H:%M:%S"))
+            log.info(f"Mission {mid} started, recording")
+        elif action == "STOP" and self.storage.mission_id is not None:
+            mid = await self.storage.end_mission("STOPPED")
+            log.info(f"Mission {mid} stopped and saved")
+
 
 # Global state, created at startup
 state: Optional[State] = None
@@ -313,6 +358,7 @@ state: Optional[State] = None
 async def lifespan(app: FastAPI):
     global state
     state = State()
+    await state.storage.start()         # [Part 4]
     await state.monitor.start()
     await state.start_cleanup()
     log.info("Server started on ws://0.0.0.0:8000")
@@ -320,17 +366,24 @@ async def lifespan(app: FastAPI):
     state.monitor.stop()
     if state._cleanup_task:
         state._cleanup_task.cancel()
+    await state.storage.stop()          # [Part 4] writes what is left; a running mission is saved as INTERRUPTED
     log.info("Server stopped")
 
 
 app = FastAPI(title="Project SHERIFF Server", lifespan=lifespan)
+add_history_routes(app, lambda: state.storage, lambda: ACCESS_KEY)     # [Part 4] /missions, /ws/replay
 
 
 # ── Vehicle WebSocket: ws://<ip>:8000/ws/vehicle?key=sheriff2026 ──
 
 @app.websocket("/ws/vehicle")
 async def vehicle_ws(ws: WebSocket):
-    # reject connections with the wrong access key
+    # reject connections from outside the local network or with the wrong key
+    client_host = ws.client.host if ws.client else ""
+    if not is_local(client_host):
+        await ws.close(code=4003, reason="not local")
+        log.warning(f"Vehicle rejected: non-local address {client_host}")
+        return
     if ws.query_params.get("key", "") != ACCESS_KEY:
         await ws.close(code=4003, reason="bad key")
         log.warning("Vehicle rejected: bad key")
@@ -342,8 +395,17 @@ async def vehicle_ws(ws: WebSocket):
     state.vehicle.touch()
     state.validator.reset_seq()     # new connection -> seq starts over
     state.loss.reset()              # don't count old seq gaps
-    state.commands.cancel_all()     # stop retrying commands from the old session
+    unacked_stops = state.commands.cancel_all()  # cancel old retries, keep unacked STOPs
     log.info("Vehicle connected")
+
+    # doc: STOP is repeated until acked — resend on the new connection
+    for stop_data in unacked_stops:
+        cmd_id = stop_data["cmd_id"]
+        state.commands.pending[cmd_id] = {"data": stop_data, "time": time.time(), "acked": False}
+        await ws.send_text(json.dumps(stop_data))
+        task = asyncio.create_task(state.commands._retry_stop(cmd_id, stop_data))
+        state.commands._retry_tasks[cmd_id] = task
+        log.info(f"Resent unacked STOP cmd_id={cmd_id} on new connection")
     await state.ui.broadcast(state.monitor._link_msg("CONNECTED"))
 
     try:
@@ -366,10 +428,15 @@ async def vehicle_ws(ws: WebSocket):
             if mt in ("telemetry", "event", "heartbeat"):
                 state.loss.record(msg.source, msg.type, msg.seq)
 
+            # [Part 4] first FRESH message after an outage closes it in the database
+            # (resent old events do not count: their t is from inside the outage)
+            if mt in ("telemetry", "heartbeat"):
+                state.monitor.mark_restored(msg.t)
+
             if mt == "telemetry":
                 state.phases.update(msg.phase, msg.t)
                 state.last_telemetry = msg.model_dump()
-                # TODO: save to SQLite when storage.py (Part 4) is ready
+                state.storage.put_telemetry(msg)                     # [Part 4]
 
                 # 10 Hz throttle: send every Nth telemetry to UI, skip the rest
                 state.telemetry_count += 1
@@ -378,15 +445,22 @@ async def vehicle_ws(ws: WebSocket):
 
             elif mt == "event":
                 log.info(f"EVENT: {msg.event.value} @ t={msg.t:.1f}s phase={msg.phase.value}")
-                # TODO: save to SQLite when storage.py (Part 4) is ready
+                state.storage.put_event(msg)                         # [Part 4]
                 # events are always sent immediately, never throttled
                 await state.ui.broadcast(msg.model_dump())
+                # [Part 4] NOTIFY / CAPTURE_LOGGED: "mission closed and saved" (document 4.2)
+                if msg.event == EventName.CAPTURE_LOGGED and state.storage.mission_id is not None:
+                    mid = await state.storage.end_mission("DONE")
+                    log.info(f"Mission {mid} finished with a capture and saved")
 
             elif mt == "heartbeat":
                 log.debug(f"Heartbeat seq={msg.seq} t={msg.t:.1f}")
 
             elif mt == "ack":
+                pending = state.commands.pending.get(msg.cmd_id)                  # [Part 4]
+                action = pending["data"].get("action") if pending else None       # [Part 4]
                 await state.commands.handle_ack(msg)
+                await state.update_mission(action, msg.ok)                        # [Part 4]
 
             elif mt == "pong":
                 state.monitor.handle_pong(msg)
@@ -401,13 +475,19 @@ async def vehicle_ws(ws: WebSocket):
             state.vehicle.connected = False
             state.vehicle.ws = None
             await state.ui.broadcast(state.monitor._link_msg("LINK_LOST"))
+            state.monitor.mark_outage()                              # [Part 4]
 
 
 # ── UI WebSocket: ws://<ip>:8000/ws/ui?key=sheriff2026 ──
 
 @app.websocket("/ws/ui")
 async def ui_ws(ws: WebSocket):
-    # reject UI connections without the access key (same rule as vehicle)
+    # reject UI connections from outside the local network or without the key
+    client_host = ws.client.host if ws.client else ""
+    if not is_local(client_host):
+        await ws.close(code=4003, reason="not local")
+        log.warning(f"UI rejected: non-local address {client_host}")
+        return
     if ws.query_params.get("key", "") != ACCESS_KEY:
         await ws.close(code=4003, reason="bad key")
         log.warning("UI rejected: bad key")
@@ -475,6 +555,7 @@ async def status():
         "phase": state.phases.summary(),
         "validator": {"accepted": state.validator.accepted, "rejected": state.validator.rejected},
         "ui_clients": len(state.ui.clients),
+        "storage": state.storage.stats(),                            # [Part 4]
     }
 
 

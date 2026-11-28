@@ -1,1 +1,9 @@
 pydantic>=2.5
+
+# Server module
+fastapi>=0.110
+uvicorn>=0.27
+websockets>=12.0
+aiosqlite>=0.19
+pandas>=2.0
+pytest>=8.0

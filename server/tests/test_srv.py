@@ -129,7 +129,8 @@ DOC_TELEMETRY = {"type": "telemetry", "source": "sheriff", "seq": 372, "t": 12.4
                  "visible": True, "det_source": "YOLO", "err_x": -125, "ex_norm": -0.39, "w": 120, "conf": 0.93,
                  "target_dist_m": 1.15, "pan_deg": -12.5, "heading_err_deg": -12.5,
                  "vl_ref": 0.68, "vr_ref": 0.36, "vl": 0.66, "vr": 0.35, "motors_m4": [0.66, 0.65, 0.35, 0.36],
-                 "tof": [1900, 1400, 1800], "battery_v": 11.4, "wd": 0}
+                 "tof": [1900, 1400, 1800], "battery_v": 11.4, "wd": 0,
+                 "target_heading_deg": None, "capture_count_s": 0}
 
 
 def test_t1_document_examples():
@@ -149,9 +150,6 @@ def test_t1_document_examples():
     assert not r.ok and r.reason == "out_of_range"
 
 
-@pytest.mark.xfail(strict=True, reason="DOCUMENT/SCHEMA MISMATCH: the telemetry example in section 3 has no "
-                   "capture_count_s, but schemas.py requires it. Agree with part 1 which one is right; "
-                   "when fixed this test will start passing and must be un-marked.")
 def test_t1_document_telemetry_example():
     r = Validator().check_vehicle(DOC_TELEMETRY)
     assert r.ok, r.detail

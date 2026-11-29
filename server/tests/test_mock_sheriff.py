@@ -289,3 +289,36 @@ def test_parse_scenario():
         assert False, "unknown phase should fail"
     except ValueError:
         pass
+
+
+# ---------- data contract details (document section 3 and 4.2) ----------
+
+def test_default_scenario_plays_all_8_phases():
+    from server.mock_sheriff import DEFAULT_SCENARIO
+    from server.schemas import Phase
+    assert {p for p, _ in DEFAULT_SCENARIO} == {p.value for p in Phase}
+
+
+def test_motors_m4_order_is_fl_bl_fr_br():
+    async def body(car, conn, srv):
+        return of_type(await conn.read_for(0.5), "telemetry")
+    tel = run(with_car(body, auto_start=True, scenario=[("PURSUIT", 5)]))
+    last = tel[-1]
+    assert last["vl"] != last["vr"]                       # turning, so the sides differ
+    fl, bl, fr, br = last["motors_m4"]
+    assert fl == bl == last["vl"] and fr == br == last["vr"]
+
+
+def test_capture_count_s_is_seconds_within_capture_distance():
+    async def body(car, conn, srv):
+        return of_type(await conn.read_for(3.6), "telemetry")
+    # far away, then 2.3 s within capture distance, then far again
+    scenario = [("PURSUIT", 0.5), ("DOCUMENT", 2.3), ("PURSUIT", 2)]
+    tel = run(with_car(body, auto_start=True, scenario=scenario))
+    by_phase = {}
+    for m in tel:
+        by_phase.setdefault(m["phase"], []).append(m["capture_count_s"])
+    doc = by_phase["DOCUMENT"]
+    assert doc[0] == 0 and max(doc) == 2 and doc == sorted(doc)   # counts whole seconds
+    assert tel[-1]["phase"] == "PURSUIT" and tel[-1]["capture_count_s"] == 0   # resets when out of range
+    assert all(c == 0 for c in by_phase["PURSUIT"][:5])

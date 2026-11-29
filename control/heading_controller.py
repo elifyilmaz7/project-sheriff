@@ -18,7 +18,10 @@ class heading_controller:
     def heading_state(self, error, dt):
         signal = self.controller.pid_output(error=error, dt=dt)
         rs, rl = self.convert_to_heading(signal)
-        rs = max (0.1,rs)
+        if(rs >= 0):
+            rs = max (0.1,rs)
+        else:
+            rs = min(-0.1, rs)
         return rl/rs
 
     def reset(self):

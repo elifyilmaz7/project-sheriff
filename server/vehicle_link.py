@@ -107,8 +107,8 @@ class VehicleLink:
         self._event_ready: Optional[asyncio.Event] = None
         self._send_lock: Optional[asyncio.Lock] = None
 
-        # Recent cmd_id -> Ack dict for duplicate-safe command handling (e.g. STOP)
-        self._ack_cache: OrderedDict[int, dict] = OrderedDict()
+        # Recent cmd_id -> (command, Ack dict) for duplicate-safe command handling (e.g. STOP)
+        self._ack_cache: OrderedDict[int, tuple[dict, dict]] = OrderedDict()
 
         # Diagnostics counters
         self.stats = {
@@ -152,7 +152,7 @@ class VehicleLink:
                 type="event",
                 source=self.source,
                 seq=self._next_seq("event"),
-                t=self._mission_time() if t is None else round(max(0.0, float(t)), 3),
+                t=self._mission_time(self.get_hw() or {}) if t is None else round(max(0.0, float(t)), 3),  # same clock as telemetry
                 event=event_enum,
                 phase=phase_enum,
                 data=data,
@@ -306,8 +306,8 @@ class VehicleLink:
             if not self._event_buffer:
                 await self._event_ready.wait()
 
-    def _cache_ack(self, cmd_id: int, ack_dict: dict) -> None:
-        self._ack_cache[cmd_id] = ack_dict
+    def _cache_ack(self, cmd_id: int, cmd_dict: dict, ack_dict: dict) -> None:
+        self._ack_cache[cmd_id] = (cmd_dict, ack_dict)
         self._ack_cache.move_to_end(cmd_id)
         while len(self._ack_cache) > MAX_ACK_CACHE:
             self._ack_cache.popitem(last=False)
@@ -342,11 +342,14 @@ class VehicleLink:
 
         cmd = result.message
         cmd_id = cmd.cmd_id
+        cmd_dict = cmd.model_dump(mode="json")
 
         # 3. Duplicate-safe handling (critical for repeated STOP every 250 ms)
-        if cmd_id in self._ack_cache:
+        # only the same command with the same cmd_id is a duplicate; a new command with an old cmd_id runs
+        cached = self._ack_cache.get(cmd_id)
+        if cached is not None and cached[0] == cmd_dict:
             log.debug(f"Duplicate cmd_id={cmd_id}; resending cached ACK")
-            await self._send_json(ws, self._ack_cache[cmd_id])
+            await self._send_json(ws, cached[1])
             return
 
         # 4. Dispatch to onboard handler (supports both sync and async callbacks)
@@ -360,7 +363,7 @@ class VehicleLink:
             ok, reason = False, "internal_error"
 
         ack_dict = Ack(cmd_id=cmd_id, ok=bool(ok), reason=reason).model_dump(mode="json")
-        self._cache_ack(cmd_id, ack_dict)
+        self._cache_ack(cmd_id, cmd_dict, ack_dict)
         self.stats["commands_handled"] += 1
         await self._send_json(ws, ack_dict)
 

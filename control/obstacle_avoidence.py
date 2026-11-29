@@ -13,9 +13,9 @@ class ObstacleAvoider:
         self.input_control()
 
     def input_control(self):
-        self.left_distance = min(0.01, self.left_distance)
-        self.front_distance = min(0.01, self.front_distance)
-        self.right_distance = min(0.01, self.right_distance)
+        self.left_distance = max(0.01, self.left_distance)
+        self.front_distance = max(0.01, self.front_distance)
+        self.right_distance = max(0.01, self.right_distance)
 
     def get_output(self):
         self.input_control()    

@@ -106,10 +106,6 @@ def test_repeated_stop_runs_once_and_is_acked_every_time():
     assert sent == [{"type": "ack", "cmd_id": 5, "ok": True, "reason": None}] * 3
 
 
-@pytest.mark.xfail(strict=True, reason="VEHICLE_LINK.PY SAFETY ISSUE: _ack_cache only looks at cmd_id, so a new "
-                   "command that reuses an old cmd_id (a restarted UI counts from 1 again) is not executed and "
-                   "the old ack is sent back. Report to part 2; when fixed this test passes and the xfail "
-                   "mark must be removed.")
 def test_new_command_with_reused_cmd_id_is_executed():
     async def body():
         mock, link, calls = make_link()
@@ -126,9 +122,6 @@ def test_new_command_with_reused_cmd_id_is_executed():
 
 # ---------- time ----------
 
-@pytest.mark.xfail(strict=True, reason="VEHICLE_LINK.PY CLOCK ISSUE: telemetry and heartbeat use the ESP32 "
-                   "timestamp_ms, but push_event without t uses the Pi program's own clock. Replay order and "
-                   "capture time are then wrong. Report to part 2; when fixed remove the xfail mark.")
 def test_event_time_matches_telemetry_time():
     mock, link, _ = make_link(boot_offset_s=100.0)       # ESP32 on for 100 s before the Pi program
     tel_t = link.build_telemetry()["t"]

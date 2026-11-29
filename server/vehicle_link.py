@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import json
 import logging
+import os
 import time
 from collections import OrderedDict, deque
 from typing import Any, Awaitable, Callable, Optional, Union
@@ -35,7 +36,7 @@ log = logging.getLogger("sheriff-vehicle")
 
 # Default connection and timing settings
 DEFAULT_SERVER_URL = "ws://127.0.0.1:8000/ws/vehicle"
-DEFAULT_ACCESS_KEY = "sheriff2026"
+DEFAULT_ACCESS_KEY = os.environ.get("SHERIFF_KEY", "")
 DEFAULT_TELEMETRY_HZ = 30.0     # 20-30 Hz per spec
 HEARTBEAT_INTERVAL_S = 1.0      # 1 Hz heartbeat
 BACKOFF_INITIAL_S = 1.0         # reconnect backoff: 1s, 2s, 4s...

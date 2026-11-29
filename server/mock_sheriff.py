@@ -27,8 +27,13 @@ import os
 DEFAULT_URL = f"ws://localhost:8000/ws/vehicle?key={os.environ.get('SHERIFF_KEY', 'sheriff2026')}"
 
 # (phase, seconds) — the mission the fake vehicle plays after START_MISSION
-DEFAULT_SCENARIO = [("PATROL", 3), ("ACQUIRE", 1), ("PURSUIT", 4), ("APPROACH", 2),
-                    ("ALIGN", 1), ("DOCUMENT", 2), ("NOTIFY", 1)]
+# All 8 phases, including one target loss (document 4.2)
+DEFAULT_SCENARIO = [("PATROL", 3), ("ACQUIRE", 1), ("PURSUIT", 2), ("LOST", 1), ("ACQUIRE", 0.5),
+                    ("PURSUIT", 2), ("APPROACH", 2), ("ALIGN", 1), ("DOCUMENT", 3), ("NOTIFY", 1)]
+
+LOCKOUT_V = 10.2          # 3S LiPo lockout voltage (document section 3)
+LOW_BATTERY_V = 10.5      # LOW_BATTERY is raised "near the 10.2 V lockout", so a little before it
+CAPTURE_DIST_M = 0.6      # default capture distance until TUNE_PARAMS sets capture_dist_m
 
 # phases where the target is seen
 TARGET_PHASES = {"ACQUIRE", "PURSUIT", "APPROACH", "ALIGN", "DOCUMENT", "NOTIFY"}
@@ -99,7 +104,7 @@ def clamp(v, lo, hi):
 
 class MockSheriff:
     def __init__(self, url=DEFAULT_URL, rate_hz=30, source="sim", scenario=None, faults=None,
-                 auto_start=False, battery_start=12.6, battery_drain=0.005, low_battery_v=10.5,
+                 auto_start=False, battery_start=12.6, battery_drain=0.005, low_battery_v=LOW_BATTERY_V,
                  seed=None, connector=ws_connect):
         self.url = url
         self.rate_hz = rate_hz
@@ -127,7 +132,8 @@ class MockSheriff:
         self.mission_t0 = None
         self.step_idx = -1
         self.progress = 0.0               # 0..1 inside the current phase
-        self.capture_count = 0
+        self.capture_count = 0            # captures logged (CAPTURE_LOGGED events)
+        self._in_range_since = None       # vehicle time the target came within capture distance
         self.servo_override = None
         self.params = {}
         self.low_battery_sent = False
@@ -363,10 +369,20 @@ class MockSheriff:
         front = int(min(m["target_dist_m"] * 1000, TOF_MAX)) if m["target_dist_m"] is not None else side_tof()
 
         m.update(pan_deg=round(pan, 1), vl_ref=vl_ref, vr_ref=vr_ref, vl=round(vl, 3), vr=round(vr, 3),
-                 motors_m4=[round(vl, 3), round(vr, 3), round(vl, 3), round(vr, 3)],
+                 motors_m4=[round(vl, 3), round(vl, 3), round(vr, 3), round(vr, 3)],   # [FL, BL, FR, BR]
                  tof=[side_tof(), front, side_tof()], battery_v=round(self.battery, 2),
-                 wd=0, capture_count_s=self.capture_count)
+                 wd=0, capture_count_s=self._capture_seconds(t, m["target_dist_m"]))
         return m
+
+    # capture_count_s: whole seconds the target has stayed within capture distance; 0 when it is not
+    def _capture_seconds(self, t, dist):
+        capture_dist = self.params.get("capture_dist_m", CAPTURE_DIST_M)
+        if dist is None or dist > capture_dist:
+            self._in_range_since = None
+            return 0
+        if self._in_range_since is None:
+            self._in_range_since = t
+        return int(t - self._in_range_since)
 
     # Puts the seq in, applies the telemetry faults and sends
     async def _emit_telemetry(self, msg):
@@ -504,6 +520,7 @@ def main():
     ap.add_argument("--duration", type=float, help="quit after this many seconds")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--battery-drain", type=float, default=0.005, help="volts per second")
+    ap.add_argument("--low-battery-v", type=float, default=LOW_BATTERY_V, help="LOW_BATTERY below this voltage")
     ap.add_argument("--drop", type=float, default=0.0, help="0..1 chance to lose telemetry")
     ap.add_argument("--skip-seq", type=int, action="append", default=[], help="never send this telemetry seq")
     ap.add_argument("--bad-seq-every", type=int, default=0)
@@ -528,7 +545,8 @@ def main():
 
     async def run():
         car = MockSheriff(a.url, rate_hz=a.rate, source=a.source, scenario=a.scenario, faults=faults,
-                          auto_start=a.auto_start, battery_drain=a.battery_drain, seed=a.seed)
+                          auto_start=a.auto_start, battery_drain=a.battery_drain,
+                          low_battery_v=a.low_battery_v, seed=a.seed)
         print(f"fake vehicle -> {a.url}   (Ctrl+C to quit)")
         async with car:
             start = time.monotonic()

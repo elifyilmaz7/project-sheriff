@@ -307,10 +307,6 @@ def test_t5_command_while_vehicle_offline():
     assert ack == {"type": "ack", "cmd_id": 3, "ok": False, "reason": "vehicle_not_connected"}
 
 
-@pytest.mark.xfail(strict=True, reason="SERVER.PY SAFETY ISSUE: when the vehicle reconnects, "
-                   "commands.cancel_all() also cancels an unacknowledged STOP, so it is never sent again. "
-                   "Document 5: STOP is repeated every 250 ms until acknowledged. Report to part 3; "
-                   "when fixed this test passes and the xfail mark must be removed.")
 def test_t5_unacked_stop_survives_reconnect():
     async def body(srv, uis, car):
         await command(uis[0], 5, "STOP")

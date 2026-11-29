@@ -247,6 +247,11 @@ class Storage:
         rows = await cur.fetchall()
         return [dict(r) for r in rows]
 
+    # True if a mission with this id is in the database
+    async def mission_exists(self, mission_id):
+        cur = await self.db.execute("SELECT 1 FROM missions WHERE id=?", (mission_id,))
+        return await cur.fetchone() is not None
+
     # Summary of one mission: duration, loss, time per phase, event counts, battery
     async def mission_summary(self, mission_id):
         cur = await self.db.execute("SELECT * FROM missions WHERE id=?", (mission_id,))

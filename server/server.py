@@ -159,7 +159,7 @@ class LinkMonitor:
     def _link_msg(self, status: str) -> dict:
         return Link(status=status, loss_rate=self.loss.rate, rtt_ms=self.rtt_ms).model_dump()
 
-    # Every second: check if data is still arriving
+    # Every 0.25 s: check if data is still arriving
     async def _heartbeat_loop(self):
         while self._running:
             await asyncio.sleep(LINK_CHECK_INTERVAL_S)
@@ -440,7 +440,7 @@ async def vehicle_ws(ws: WebSocket):
                 state.last_telemetry = msg.model_dump()
                 state.storage.put_telemetry(msg)                     # [Part 4]
 
-                # 10 Hz throttle: send every Nth telemetry to UI, skip the rest
+                # UI throttle: send every Nth telemetry to UI, skip the rest
                 state.telemetry_count += 1
                 if state.telemetry_count % UI_THROTTLE_EVERY == 0:
                     await state.ui.broadcast(state.last_telemetry)

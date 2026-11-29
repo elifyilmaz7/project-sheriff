@@ -35,7 +35,7 @@ def add_history_routes(app: FastAPI, get_storage, get_key):
             await ws.close(code=REPLAY_BAD_KEY, reason="bad key")
             return
         storage = get_storage()
-        if await storage.mission_summary(mission_id) is None:
+        if not await storage.mission_exists(mission_id):
             await ws.close(code=REPLAY_NOT_FOUND, reason="mission not found")
             return
         await ws.accept()

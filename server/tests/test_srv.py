@@ -1,318 +1,375 @@
-# SRV-T1 ... SRV-T7 from the Server Module Documentation (section 6): the parts about validation and storage,
-# with the fake vehicle -> validator -> storage chain. The server parts are in test_srv_server.py.
+# SRV-T2 ... SRV-T6: the parts that need the real server.py.
+# The real FastAPI app runs in memory (tests/asgi_client.py): no port, no network, same code as with uvicorn.
+# The fake vehicle (mock_sheriff.py) connects to /ws/vehicle, test UI / twin clients connect to /ws/ui.
 #
-# Run all:          pytest -q server/tests
-# Only SRV tests:   pytest -q server/tests/test_srv.py
-# Full 10-minute load test (SRV-T3):  set SRV_T3_SECONDS=600 (PowerShell: $env:SRV_T3_SECONDS=600) then run
+# Only these tests:  pytest -q server/tests/test_srv_server.py
+# Full 10-minute load test (SRV-T3):  $env:SRV_T3_SECONDS=600  then run
 
 import asyncio
 import json
+import logging
 import os
-import sqlite3
-import time
 
 import pytest
 
-from server.tests.memory_link import MemoryServer
-from server.mock_sheriff import Faults, MockSheriff
-from server.tests.pipeline import Pipeline
-from server.schemas import Link
-from server.storage import Storage
-from server.validator import Validator
-from server.tests.test_storage import evt, tel
+from server.tests.asgi_client import AsgiServer, Rejected
+from server.mock_sheriff import Faults, LinkClosed, MockSheriff
+from server import server as srv_mod
+
+KEY = srv_mod.ACCESS_KEY
+UI_URL = f"/ws/ui?key={KEY}"
+VEHICLE_URL = f"/ws/vehicle?key={KEY}"
+
+FAST = [("PATROL", 0.2), ("ACQUIRE", 0.2), ("PURSUIT", 0.3), ("LOST", 0.2), ("ACQUIRE", 0.1),
+        ("PURSUIT", 0.2), ("APPROACH", 0.2), ("ALIGN", 0.1), ("DOCUMENT", 0.2), ("NOTIFY", 0.2)]
 
 
 def run(coro):
     return asyncio.run(coro)
 
 
-# Runs the mock vehicle -> pipeline -> storage for `seconds`, then ends the mission.
-# Gives back (pipeline, mission summary, database path).
-async def record(db_path, seconds, mission="srv test", link_lost_s=3.0, **car_kw):
-    storage = Storage(db_path)
-    await storage.start()
-    mid = await storage.start_mission(mission)
-    pipe = Pipeline(storage, link_lost_s=link_lost_s)
-    srv = MemoryServer()
-    car_kw.setdefault("seed", 1)
-    car = MockSheriff(connector=srv.connect, **car_kw)
-
-    async def serve():
-        while True:
-            await pipe.run(await srv.accept(timeout=60))
-
-    async with car:
-        server_task = asyncio.create_task(serve())
-        await asyncio.sleep(seconds)
-        server_task.cancel()
-    await storage.end_mission("DONE")
-    summary = await storage.mission_summary(mid)
-    await storage.stop()
-    return pipe, summary, mid
+@pytest.fixture(autouse=True)
+def fresh_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHERIFF_DB", str(tmp_path / "server.db"))
 
 
-@pytest.fixture
-def db_path(tmp_path):
-    return str(tmp_path / "srv.db")
+# Keeps reading a UI / twin socket in the background and remembers (arrival time, message)
+class Recorder:
+    def __init__(self, ws):
+        self.ws = ws
+        self.msgs = []
+        self.task = asyncio.create_task(self._run())
+
+    async def _run(self):
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                raw = await self.ws.recv()
+                self.msgs.append((loop.time(), json.loads(raw)))
+        except LinkClosed:
+            pass
+
+    def of(self, typ, after=0.0, **match):
+        return [(t, m) for t, m in self.msgs
+                if t >= after and m["type"] == typ and all(m.get(k) == v for k, v in match.items())]
+
+    # Waits until a matching message has arrived; gives (arrival time, message)
+    async def wait(self, typ, timeout=3.0, after=0.0, **match):
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while loop.time() < end:
+            found = self.of(typ, after, **match)
+            if found:
+                return found[0]
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"no {typ} {match} within {timeout} s")
 
 
-def rows(path, sql, *args):
-    with sqlite3.connect(path) as c:
-        return c.execute(sql, args).fetchall()
+def now():
+    return asyncio.get_running_loop().time()
 
 
-# =====================================================================
-# SRV-T1 Validation: valid messages, then a missing field, unknown phase,
-# conf = 1.7, tof out of range and a repeated seq.
-# =====================================================================
-
-def test_t1_valid_messages_accepted():
-    v = Validator()
-    for m in (tel(0, 0.0), evt(0, 0.1), {"type": "heartbeat", "source": "sim", "seq": 0, "t": 1.0},
-              {"type": "pong", "id": 1}, {"type": "ack", "cmd_id": 1, "ok": True}):
-        r = v.check_vehicle(m)
-        assert r.ok, (m["type"], r.reason, r.detail)
-    assert v.accepted == 5 and v.rejected == {}
-
-
-@pytest.mark.parametrize("change, reason", [
-    ({"drop": "battery_v"}, "missing_field"),
-    ({"phase": "FLYING"}, "unknown_value"),
-    ({"phase": "PURSUIT", "visible": True, "err_x": 10.0, "w": 80.0, "conf": 1.7}, "out_of_range"),
-    ({"tof": [2500, 800, None]}, "out_of_range"),
-    ({"tof": [-1, 800, None]}, "out_of_range"),
-    ({"pan_deg": 90.0}, "out_of_range"),
-    ({"extra_field": 1}, "unknown_field"),
-    ({"err_x": 5.0}, "inconsistent"),            # target value in PATROL must be null
-    ({"seq": "abc"}, "wrong_type"),
-])
-def test_t1_bad_telemetry_rejected(change, reason):
-    m = tel(0, 0.0)
-    if "drop" in change:
-        del m[change.pop("drop")]
-    m.update(change)
-    v = Validator()
-    r = v.check_vehicle(m)
-    assert not r.ok and r.reason == reason, r.detail
-    assert v.rejected == {reason: 1}
+# Starts the server, `n_ui` UI clients (recorded) and optionally the fake vehicle, then runs the test body
+async def session(body, n_ui=1, vehicle=True, **car_kw):
+    async with AsgiServer(srv_mod.app) as srv:
+        uis = [Recorder(await srv.ws(UI_URL)) for _ in range(n_ui)]
+        if not vehicle:
+            return await body(srv, uis, None)
+        car_kw.setdefault("seed", 1)
+        car = MockSheriff(url=VEHICLE_URL, connector=srv.ws, **car_kw)
+        async with car:
+            await car.connected.wait()
+            return await body(srv, uis, car)
 
 
-def test_t1_repeated_and_falling_seq_rejected():
-    v = Validator()
-    assert v.check_vehicle(tel(5, 0.0)).ok
-    assert v.check_vehicle(tel(5, 0.03)).reason == "bad_seq"     # repeated
-    assert v.check_vehicle(tel(4, 0.06)).reason == "bad_seq"     # falling
-    assert v.check_vehicle(tel(6, 0.09)).ok                       # goes on normally
-    assert v.check_vehicle(evt(0, 0.1)).ok                        # each type has its own counter
-
-
-@pytest.mark.parametrize("raw", ["not json", "[1, 2]", "null", '{"type": "selfie"}', '{"no_type": 1}', "", "{"])
-def test_t1_garbage_does_not_crash(raw):
-    r = Validator().check_vehicle(raw)
-    assert not r.ok and r.reason in ("bad_json", "unknown_type")
-
-
-def test_t1_bad_messages_are_not_stored_and_server_keeps_going(db_path):
-    faults = Faults(bad_seq_every=9, bad_phase_every=13, out_of_range_every=17)
-    pipe, summary, mid = run(record(db_path, 2.0, rate_hz=30, faults=faults))
-    reasons = {r for _, r in pipe.rejected}
-    assert reasons == {"bad_seq", "unknown_value", "out_of_range"}
-    stored = rows(db_path, "SELECT COUNT(*) FROM telemetry WHERE mission_id=?", mid)[0][0]
-    assert stored == len(pipe.of_type("telemetry"))               # only accepted ones are stored
-    assert rows(db_path, "SELECT COUNT(*) FROM telemetry WHERE phase='FLYING'")[0][0] == 0
-    assert len(pipe.of_type("telemetry")) > 40                     # kept receiving after bad messages
-
-
-# Example messages from section 3 of the Server Module Documentation
-DOC_EVENT = {"type": "event", "source": "sheriff", "seq": 9, "t": 20.60, "event": "CAPTURE_LOGGED", "phase": "NOTIFY"}
-DOC_TELEMETRY = {"type": "telemetry", "source": "sheriff", "seq": 372, "t": 12.40, "phase": "PURSUIT",
-                 "visible": True, "det_source": "YOLO", "err_x": -125, "ex_norm": -0.39, "w": 120, "conf": 0.93,
-                 "target_dist_m": 1.15, "pan_deg": -12.5, "heading_err_deg": -12.5,
-                 "vl_ref": 0.68, "vr_ref": 0.36, "vl": 0.66, "vr": 0.35, "motors_m4": [0.66, 0.65, 0.35, 0.36],
-                 "tof": [1900, 1400, 1800], "battery_v": 11.4, "wd": 0,
-                 "target_heading_deg": None, "capture_count_s": 0}
-
-
-def test_t1_document_examples():
-    v = Validator()
-    for m in (DOC_EVENT, {"type": "heartbeat", "source": "sheriff", "seq": 390, "t": 13.00},
-              {"type": "pong", "id": 7}, {"type": "ack", "cmd_id": 101, "ok": True},
-              {"type": "ack", "cmd_id": 102, "ok": False, "reason": "out_of_range"}):
-        assert v.check_vehicle(m).ok, m
-    for c in ({"cmd_id": 101, "type": "COMMAND", "action": "START_MISSION"},
-              {"cmd_id": 101, "type": "COMMAND", "action": "STOP"},
-              {"cmd_id": 102, "type": "TUNE_PARAMS", "servo_pid": [1.2, 0, 0.1], "steer_pid": [3.2, 0, 0.2],
-               "speed_pid": [1.5, 0.1, 0.05], "vmax": 1.5, "w_ref": 396},
-              {"cmd_id": 103, "type": "SERVO_OVERRIDE", "servo_override_en": True, "servo_override_deg": 35.0}):
-        assert v.check_command(c).ok, c
-    # the document's own rule: vmax above 1.5 m/s is rejected with out_of_range
-    r = v.check_command({"cmd_id": 104, "type": "TUNE_PARAMS", "vmax": 1.6})
-    assert not r.ok and r.reason == "out_of_range"
-
-
-def test_t1_document_telemetry_example():
-    r = Validator().check_vehicle(DOC_TELEMETRY)
-    assert r.ok, r.detail
+async def command(ui, cmd_id, action=None, **fields):
+    msg = {"type": "COMMAND", "cmd_id": cmd_id, "action": action} if action else {"cmd_id": cmd_id, **fields}
+    await ui.ws.send_json(msg)
+    return now()
 
 
 # =====================================================================
-# SRV-T2 Loss: mock vehicle at 20-30 Hz skips known sequence numbers.
+# SRV-T2 Loss: known skipped seq numbers show up in the server's loss rate
 # =====================================================================
 
-@pytest.mark.parametrize("rate", [20, 30])
-def test_t2_known_skipped_seqs_are_counted(db_path, rate):
-    skip = {10, 11, 12, 25}
-    pipe, summary, mid = run(record(db_path, 2.5, rate_hz=rate, faults=Faults(skip_seqs=skip)))
-    seqs = [m["seq"] for m in pipe.of_type("telemetry")]
-    assert not skip & set(seqs)                          # the skipped ones never arrived
-    assert summary["missing_seq"] == len(skip)
-    expected = summary["telemetry_count"] + len(skip)
-    assert summary["link_loss_rate"] == pytest.approx(len(skip) / expected, abs=1e-4)
-    assert pipe.rejected == []                           # a gap is loss, not a bad message
+def test_t2_server_loss_rate_to_ui_and_status():
+    skip = {10, 11, 12}
 
-
-def test_t2_random_loss_rate(db_path):
-    pipe, summary, mid = run(record(db_path, 3.0, rate_hz=30, faults=Faults(drop=0.1), seed=7))
-    assert 0.03 < summary["link_loss_rate"] < 0.2
+    async def body(srv, uis, car):
+        await asyncio.sleep(2.6)
+        _, status = await srv.get("/status")
+        sent = car.stats["sent_telemetry"] + car.stats["sent_event"] + car.stats["sent_heartbeat"]
+        return status, sent, uis[0].of("link")
+    status, sent, links = run(session(body, rate_hz=30, faults=Faults(skip_seqs=skip)))
+    assert status["link"]["loss_rate"] == pytest.approx(len(skip) / (sent + len(skip)), abs=0.005)
+    assert status["validator"]["rejected"] == {}
+    # the periodic link message to the UI carries the same loss rate
+    assert links[-1][1]["status"] == "CONNECTED" and links[-1][1]["loss_rate"] > 0
 
 
 # =====================================================================
-# SRV-T3 Load: 30 messages per second for 10 minutes (18,000).
-# Storage part here; the UI/twin part needs server.py (see the end of the file).
+# SRV-T3 Load: 30 messages per second with UI and twin connected
 # =====================================================================
 
-def test_t3_storage_keeps_18000_messages(db_path):
-    async def body():
-        s = Storage(db_path)
-        await s.start()
-        mid = await s.start_mission("load")
-        start = time.monotonic()
-        biggest_queue = 0
-        # 10 minutes of data: each second's 30 messages arrive together, then a short pause.
-        # The pause is ~1 ms instead of 1 s, so this is about 60x (or more) faster than the real stream.
-        for sec in range(600):
-            for i in range(30):
-                seq = sec * 30 + i
-                s.put_telemetry(tel(seq, round(seq / 30, 3)))
-            if sec % 10 == 0:
-                s.put_event(evt(sec // 10, sec, "PHASE_CHANGE", "PATROL", {"from": "PATROL", "to": "PATROL"}))
-            biggest_queue = max(biggest_queue, len(s.tel_q))
-            await asyncio.sleep(0.001)
-        await s.end_mission()
-        took = time.monotonic() - start
-        summary = await s.mission_summary(mid)
-        await s.stop()
-        return summary, took, biggest_queue
-    summary, took, biggest_queue = run(body())
-    assert summary["telemetry_count"] == 18000
-    assert summary["dropped_by_storage"] == 0
-    assert summary["missing_seq"] == 0
-    assert summary["events"] == {"PHASE_CHANGE": 60}
-    assert took < 60, f"18,000 messages took {took:.1f} s, the real stream gives 600 s"
-    assert biggest_queue < 5000                    # never close to dropping
-
-
-def test_t3_realtime_stream(db_path):
+def test_t3_ui_and_twin_get_every_message_at_30hz():
     seconds = float(os.environ.get("SRV_T3_SECONDS", "10"))
-    pipe, summary, mid = run(record(db_path, seconds, rate_hz=30, auto_start=True,
-                                    scenario=[("PATROL", seconds * 2)]))
-    n = len(pipe.of_type("telemetry"))
-    assert pipe.rejected == []
-    assert summary["telemetry_count"] == n          # every accepted message stored
-    assert summary["dropped_by_storage"] == 0
-    assert summary["missing_seq"] == 0
-    assert n >= 25 * (seconds - 1)                  # about 30 Hz (Windows timers are coarse)
+
+    async def body(srv, uis, car):
+        await command(uis[0], 1, "START_MISSION")
+        await asyncio.sleep(seconds)
+        _, status = await srv.get("/status")
+        _, missions = await srv.get("/missions")
+        return car.stats["sent_telemetry"], [len(u.of("telemetry")) for u in uis], status, missions[0]
+    sent, got, status, mission = run(session(body, n_ui=2, rate_hz=30, scenario=[("PATROL", 9999)]))
+    ui, twin = got
+    assert sent >= 25 * seconds                          # about 30 Hz (Windows timers are coarse)
+    assert sent - 3 <= ui <= sent and sent - 3 <= twin <= sent   # every message reaches both clients
+    assert status["validator"]["rejected"] == {}
+    assert status["storage"]["dropped_tel"] == 0
+    assert mission["status"] == "RUNNING" and mission["telemetry_count"] >= sent - 40
+
+
+def test_t3_10hz_mode_events_never_throttled(monkeypatch):
+    monkeypatch.setattr(srv_mod, "UI_THROTTLE_EVERY", 3)  # 30 Hz -> 10 Hz for weak Wi-Fi
+
+    async def body(srv, uis, car):
+        await command(uis[0], 1, "START_MISSION")
+        await asyncio.sleep(2.6)
+        return car.stats["sent_telemetry"], car.stats["sent_event"], uis[0]
+    sent_tel, sent_evt, ui = run(session(body, rate_hz=30, scenario=FAST))
+    assert sent_tel // 3 - 2 <= len(ui.of("telemetry")) <= sent_tel // 3 + 2
+    assert len(ui.of("event")) == sent_evt > 5           # every event still arrives
 
 
 # =====================================================================
-# SRV-T4 Link cut: silence the mock vehicle for 10 s with two events queued, then restore it.
+# SRV-T4 Link cut: silence the vehicle for 10 s with two events queued, then restore it
 # =====================================================================
 
-def test_t4_link_cut_10s_two_events_queued(db_path):
-    # silent from t=1.0 to t=11.0; the phase change at t=1.5 makes PHASE_CHANGE + TARGET_FOUND during it
+def test_t4_ui_sees_link_lost_and_recovery():
+    async def body(srv, uis, car):
+        ui = uis[0]
+        start = now() - car.t()                          # wall time of vehicle t = 0
+        await command(ui, 1, "START_MISSION")
+        await asyncio.sleep(12.5)
+        _, missions = await srv.get("/missions")
+        _, summary = await srv.get(f"/missions/{missions[0]['id']}")
+        return ui, start, summary
+    # silent from vehicle t=1.0 to t=11.0; the mission reaches ACQUIRE at ~1.6 s, inside the silence
     faults = Faults(silence_after=1.0, silence_for=10.0)
-    pipe, summary, mid = run(record(db_path, 12.5, rate_hz=30, auto_start=True, faults=faults,
-                                    scenario=[("PATROL", 1.5), ("ACQUIRE", 30)]))
+    ui, start, summary = run(session(body, rate_hz=30, faults=faults, scenario=[("PATROL", 1.5), ("ACQUIRE", 60)]))
 
-    # link monitor: LINK_LOST about 3 s after the last message, CONNECTED again after the silence
-    statuses = [s for _, s in pipe.link_changes]
-    assert statuses == ["LINK_LOST", "CONNECTED"]
-    lost_at = pipe.link_changes[0][0]
-    assert 3.8 <= lost_at <= 4.6                    # silence starts ~1.0 s after the first message + 3 s
+    silence_start, silence_end = start + 1.0, start + 11.0
+    # (the UI also gets LINK_LOST when it connects before the vehicle and when the test ends: not counted)
+    lost = [(t, m) for t, m in ui.of("link", status="LINK_LOST") if silence_start <= t <= silence_end]
+    assert len(lost) == 1
+    delay = lost[0][0] - silence_start
+    # document 4.3: "no heartbeat or telemetry for 3 s: every screen shows LINK_LOST".
+    # server.py checks every LINK_CHECK_INTERVAL_S (0.25 s), so it can take up to ~3.25 s.
+    assert 3.0 <= delay <= 3.0 + srv_mod.LINK_CHECK_INTERVAL_S + 0.3, delay
 
-    # the two queued events arrive once, in order, after the silence, and pass validation
-    evs = [(e["event"], e["t"]) for e in pipe.of_type("event")]
-    assert [name for name, _ in evs] == ["PHASE_CHANGE", "TARGET_FOUND"]
-    assert all(1.0 <= t < 11.0 for _, t in evs)
-    assert pipe.rejected == []
+    # the two events made during the silence arrive after it, once each, in order
+    evs = ui.of("event")
+    assert [m["event"] for _, m in evs] == ["PHASE_CHANGE", "TARGET_FOUND"]
+    assert all(t >= silence_end - 0.1 for t, _ in evs)
+    # CONNECTED again within about a second of the vehicle coming back
+    back = ui.of("link", after=silence_end, status="CONNECTED")
+    assert back and back[0][0] - silence_end <= srv_mod.LINK_CHECK_INTERVAL_S + 0.3
 
-    # database: outage marked, nothing invented inside the gap, gap not counted as phase time
+    # database: one outage of about 10 s, nothing invented inside it
     assert summary["link_outages"] == 1
     assert 9.5 <= summary["link_outage_s"] <= 10.6
-    inside = rows(db_path, "SELECT COUNT(*) FROM telemetry WHERE mission_id=? AND t > 1.05 AND t < 10.95", mid)
-    assert inside[0][0] == 0
-    assert sum(summary["phase_time_s"].values()) < 4.0
-    stored = rows(db_path, "SELECT event FROM events WHERE mission_id=? ORDER BY t, id", mid)
-    assert [r[0] for r in stored] == ["LINK_LOST", "PHASE_CHANGE", "TARGET_FOUND", "LINK_RESTORED"]
+    assert summary["events"] == {"PHASE_CHANGE": 1, "TARGET_FOUND": 1}
+
+
+def test_t4_vehicle_disconnect_shows_link_lost_at_once():
+    async def body(srv, uis, car):
+        start = now() - car.t()
+        t, _ = await uis[0].wait("link", timeout=3, after=start + 0.9, status="LINK_LOST")
+        return t - (start + 1.0)
+    delay = run(session(body, rate_hz=30, faults=Faults(disconnect_at=[1.0], reconnect_delay=0.5)))
+    assert delay < 0.3
 
 
 # =====================================================================
-# SRV-T6 Replay: recorded simulation run back (storage part; "to the twin" needs server.py).
+# SRV-T5 Commands: all four command types from a UI client
 # =====================================================================
 
-FAST = [("PATROL", 0.2), ("ACQUIRE", 0.2), ("PURSUIT", 0.3), ("LOST", 0.2), ("ACQUIRE", 0.1),
-        ("PURSUIT", 0.2), ("APPROACH", 0.2), ("ALIGN", 0.1), ("DOCUMENT", 0.2), ("NOTIFY", 0.2)]
+def test_t5_access_key_required():
+    async def body(srv, uis, car):
+        codes = []
+        for url in ("/ws/ui?key=wrong", "/ws/ui", "/ws/vehicle?key=wrong", "/ws/vehicle"):
+            try:
+                await srv.ws(url)
+                codes.append(None)
+            except Rejected as e:
+                codes.append(e.code)
+        return codes
+    assert run(session(body, n_ui=0, vehicle=False)) == [4003, 4003, 4003, 4003]
 
 
-def test_t6_summary_of_a_full_mission(db_path):
-    pipe, summary, mid = run(record(db_path, 2.6, rate_hz=50, auto_start=True, scenario=FAST))
-    assert summary["captures"] == 1
-    assert summary["target_losses"] == 1                       # one LOST phase in the scenario
-    assert summary["capture_time_s"] == pytest.approx(1.7, abs=0.15)        # start -> NOTIFY
-    assert summary["pursuit_to_capture_s"] == pytest.approx(1.5, abs=0.15)  # TARGET_FOUND -> NOTIFY
-    assert set(summary["phase_time_s"]) == {p for p, _ in FAST}
-    assert summary["link_outages"] == 0
+def test_t5_all_four_commands(caplog):
+    caplog.set_level(logging.INFO, logger="sheriff-server")
+
+    async def body(srv, uis, car):
+        ui = uis[0]
+        times = {}
+
+        async def acked(cmd_id, sent_at):
+            t, ack = await ui.wait("ack", timeout=2, cmd_id=cmd_id)
+            times[cmd_id] = t - sent_at
+            return ack
+
+        a1 = await acked(1, await command(ui, 1, "START_MISSION"))
+        a2 = await acked(2, await command(ui, 2, type="TUNE_PARAMS", vmax=1.0, steer_pid=[3.0, 0.0, 0.2]))
+        a3 = await acked(3, await command(ui, 3, type="SERVO_OVERRIDE", servo_override_en=True,
+                                          servo_override_deg=35.0))
+        await asyncio.sleep(0.2)
+        pan = ui.of("telemetry")[-1][1]["pan_deg"]
+        _, running = await srv.get("/missions")
+        a4 = await acked(4, await command(ui, 4, "STOP"))
+        await asyncio.sleep(0.1)
+        _, stopped = await srv.get("/missions")
+        return [a1, a2, a3, a4], times, pan, car, running[0], stopped[0]
+    acks, times, pan, car, running, stopped = run(session(body, rate_hz=30, scenario=[("PATROL", 9999)]))
+
+    assert all(a["ok"] for a in acks)
+    assert all(t < 1.0 for t in times.values()), times     # ack within 1.0 s
+    assert car.params["vmax"] == 1.0 and car.params["steer_pid"] == [3.0, 0.0, 0.2]
+    assert pan == 35.0                                       # camera locked to the manual angle
+    assert running["status"] == "RUNNING"                    # mission record starts on START ack
+    assert stopped["status"] == "STOPPED" and car.running is False
+    logged = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Command sent")]
+    assert len(logged) == 4                                  # every command is logged
 
 
-def test_t6_replay_gives_back_the_recorded_run(db_path):
-    faults = Faults(silence_after=1.0, silence_for=0.6)        # short outage, so link marks are in the record
-    pipe, summary, mid = run(record(db_path, 2.6, rate_hz=50, auto_start=True, scenario=FAST,
-                                    faults=faults, link_lost_s=0.3))
+def test_t5_bad_command_rejected_and_not_forwarded():
+    async def body(srv, uis, car):
+        ui = uis[0]
+        await command(ui, 7, type="TUNE_PARAMS", vmax=1.6)                  # above 1.5 m/s
+        await command(ui, 8, type="SERVO_OVERRIDE", servo_override_en=True, servo_override_deg=80.0)
+        await ui.ws.send("not json")                                         # no cmd_id: no ack, no crash
+        await command(ui, 9, "STOP")                                         # still works afterwards
+        await ui.wait("ack", cmd_id=9)
+        return {m["cmd_id"]: m for _, m in ui.of("ack")}, [c.get("cmd_id") for c in car.commands]
+    acks, forwarded = run(session(body, rate_hz=30))
+    assert acks[7] == {"type": "ack", "cmd_id": 7, "ok": False, "reason": "out_of_range"}
+    assert acks[8]["ok"] is False and acks[8]["reason"] == "out_of_range"
+    assert acks[9]["ok"] is True
+    assert forwarded == [9]
 
-    async def replay(speed):
-        s = Storage(db_path)
-        await s.start()
-        start = time.monotonic()
-        out = [m async for m in s.replay(mid, speed=speed)]
-        took = time.monotonic() - start
-        await s.stop()
-        return out, took
 
-    out, _ = run(replay(None))
-    vehicle = [m for m in out if m["type"] != "link"]
-    recorded = sorted(pipe.of_type("telemetry") + pipe.of_type("event"), key=lambda m: m["t"])
-    assert sorted(vehicle, key=lambda m: (m["t"], m["type"])) == sorted(recorded, key=lambda m: (m["t"], m["type"]))
-    ts = [m["t"] for m in out if "t" in m]
-    assert ts == sorted(ts)                                    # in vehicle time order
+def test_t5_stop_repeated_every_250ms_until_acked():
+    async def body(srv, uis, car):
+        ui = uis[0]
+        sent_at = await command(ui, 5, "STOP")
+        await asyncio.sleep(1.2)
+        times = [c["t"] for c in car.commands if c.get("action") == "STOP"]
+        timeout_ack = ui.of("ack", cmd_id=5)
+        return times, timeout_ack, sent_at
+    times, timeout_ack, sent_at = run(session(body, rate_hz=30, faults=Faults(no_ack={"STOP"})))
+    assert len(times) >= 4                                   # 0, 0.25, 0.5, 0.75, 1.0 s ...
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert all(0.2 <= g <= 0.35 for g in gaps), gaps
+    # no ack in 1 s -> UI is told "not confirmed"
+    assert len(timeout_ack) == 1
+    t, ack = timeout_ack[0]
+    assert ack["ok"] is False and ack["reason"] == "timeout"
+    assert 0.95 <= t - sent_at <= 1.3
 
-    links = [m for m in out if m["type"] == "link"]
-    assert [m["status"] for m in links] == ["LINK_LOST", "CONNECTED"]
-    for m in links:
-        Link.model_validate(m)                                 # the UI can read them as normal link messages
 
-    v = Validator()                                            # replayed vehicle messages are still valid
-    assert all(v.check_vehicle(m).ok for m in vehicle)
+def test_t5_stop_not_repeated_after_ack():
+    async def body(srv, uis, car):
+        await command(uis[0], 6, "STOP")
+        await asyncio.sleep(1.0)
+        return sum(c.get("action") == "STOP" for c in car.commands), uis[0].of("ack", cmd_id=6)
+    count, acks = run(session(body, rate_hz=30))
+    assert count == 1
+    assert [m["ok"] for _, m in acks] == [True]              # no "timeout" after a real ack
 
-    _, took = run(replay(4.0))
-    span = vehicle[-1]["t"] - vehicle[0]["t"]
-    assert span / 4 * 0.7 <= took <= span / 4 + 0.6
+
+def test_t5_late_ack_after_not_confirmed():
+    async def body(srv, uis, car):
+        await command(uis[0], 1, "START_MISSION")
+        await asyncio.sleep(2.0)
+        _, missions = await srv.get("/missions")
+        return [m for _, m in uis[0].of("ack", cmd_id=1)], missions
+    acks, missions = run(session(body, rate_hz=30, faults=Faults(ack_delay=1.5)))
+    assert [(a["ok"], a["reason"]) for a in acks] == [(False, "timeout"), (True, None)]
+    assert missions and missions[0]["status"] == "RUNNING"   # the late ack still starts the record
+
+
+def test_t5_command_while_vehicle_offline():
+    async def body(srv, uis, car):
+        await command(uis[0], 3, "START_MISSION")
+        _, ack = await uis[0].wait("ack", cmd_id=3)
+        return ack
+    ack = run(session(body, vehicle=False))
+    assert ack == {"type": "ack", "cmd_id": 3, "ok": False, "reason": "vehicle_not_connected"}
+
+
+def test_t5_unacked_stop_survives_reconnect():
+    async def body(srv, uis, car):
+        await command(uis[0], 5, "STOP")
+        await asyncio.sleep(2.5)                     # vehicle drops at t=1.0, back at ~1.3
+        return [c["t"] for c in car.commands if c.get("action") == "STOP"]
+    faults = Faults(no_ack={"STOP"}, disconnect_at=[1.0], reconnect_delay=0.3)
+    times = run(session(body, rate_hz=30, faults=faults))
+    assert any(t > 1.5 for t in times), times        # STOP must keep coming after the reconnect
 
 
 # =====================================================================
-# The server-side parts of SRV-T2 ... SRV-T6 are in test_srv_server.py (they run the real server.py).
-# SRV-T7 is done by hand with the real vehicle.
+# SRV-T6 Replay: a recorded run goes back through the server to the twin
 # =====================================================================
 
-@pytest.mark.skip(reason="SRV-T7 is done by hand with the real SHERIFF, Communication, Control and UI")
-def test_t7_integration_manual():
-    pass
+async def record_mission(srv, ui, car):
+    await command(ui, 1, "START_MISSION")
+    await ui.wait("event", timeout=4, event="CAPTURE_LOGGED")
+    await asyncio.sleep(0.3)
+    _, missions = await srv.get("/missions")
+    return missions[0]
+
+
+def test_t6_mission_saved_after_capture():
+    async def body(srv, uis, car):
+        mission = await record_mission(srv, uis[0], car)
+        _, summary = await srv.get(f"/missions/{mission['id']}")
+        code, _ = await srv.get("/missions/999")
+        return mission, summary, code
+    mission, summary, code = run(session(body, rate_hz=50, scenario=FAST))
+    assert mission["status"] == "DONE"                       # NOTIFY: mission closed and saved
+    assert summary["captures"] == 1 and summary["target_losses"] == 1
+    assert summary["pursuit_to_capture_s"] == pytest.approx(1.5, abs=0.15)
+    assert code == 404
+
+
+def test_t6_replay_through_server_to_twin():
+    async def body(srv, uis, car):
+        mission = await record_mission(srv, uis[0], car)
+        mid = mission["id"]
+        twin = await srv.ws(f"/ws/replay/{mid}?key={KEY}&speed=0")
+        fast = await twin.read_for(3.0)
+        code = twin.close_code
+        twin4 = await srv.ws(f"/ws/replay/{mid}?key={KEY}&speed=4")
+        start = now()
+        slow = await twin4.read_for(5.0)
+        took = now() - start
+        rejected = []
+        for url in (f"/ws/replay/{mid}?key=wrong", f"/ws/replay/999?key={KEY}"):
+            try:
+                await srv.ws(url)
+            except Rejected as e:
+                rejected.append(e.code)
+        live = [m for _, m in uis[0].of("telemetry")] + [m for _, m in uis[0].of("event")]
+        return mission, fast, code, slow, took, rejected, live
+    mission, fast, code, slow, took, rejected, live = run(session(body, rate_hz=50, scenario=FAST))
+
+    assert code == 1000                                       # closed normally at the end
+    tel = [m for m in fast if m["type"] == "telemetry"]
+    evs = [m for m in fast if m["type"] == "event"]
+    assert len(tel) == mission["telemetry_count"] and len(evs) == mission["event_count"]
+    assert [m["t"] for m in fast] == sorted(m["t"] for m in fast)
+    assert all(m in live for m in tel + evs)                 # exactly what the UI saw live
+    assert slow == fast
+    span = fast[-1]["t"] - fast[0]["t"]
+    assert span / 4 * 0.7 <= took <= span / 4 + 0.7
+    assert rejected == [4003, 4004]

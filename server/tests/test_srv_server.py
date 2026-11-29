@@ -164,7 +164,7 @@ def test_t4_ui_sees_link_lost_and_recovery():
     assert len(lost) == 1
     delay = lost[0][0] - silence_start
     # document 4.3: "no heartbeat or telemetry for 3 s: every screen shows LINK_LOST".
-    # server.py checks once per second (LINK_CHECK_INTERVAL_S), so it can take up to ~4 s.
+    # server.py checks every LINK_CHECK_INTERVAL_S (0.25 s), so it can take up to ~3.25 s.
     assert 3.0 <= delay <= 3.0 + srv_mod.LINK_CHECK_INTERVAL_S + 0.3, delay
 
     # the two events made during the silence arrive after it, once each, in order

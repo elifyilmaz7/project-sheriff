@@ -376,7 +376,7 @@ app = FastAPI(title="Project SHERIFF Server", lifespan=lifespan)
 add_history_routes(app, lambda: state.storage, lambda: ACCESS_KEY)     # [Part 4] /missions, /ws/replay
 
 
-# ── Vehicle WebSocket: ws://<ip>:8000/ws/vehicle?key=sheriff2026 ──
+# ── Vehicle WebSocket: ws://<ip>:8000/ws/vehicle?key=<SHERIFF_KEY> ──
 
 @app.websocket("/ws/vehicle")
 async def vehicle_ws(ws: WebSocket):
@@ -480,7 +480,7 @@ async def vehicle_ws(ws: WebSocket):
             state.monitor.mark_outage()                              # [Part 4]
 
 
-# ── UI WebSocket: ws://<ip>:8000/ws/ui?key=sheriff2026 ──
+# ── UI WebSocket: ws://<ip>:8000/ws/ui?key=<SHERIFF_KEY> ──
 
 @app.websocket("/ws/ui")
 async def ui_ws(ws: WebSocket):

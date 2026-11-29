@@ -18,7 +18,7 @@ class heading_controller:
     def heading_state(self, error, dt):
         signal = self.controller.pid_output(error=error, dt=dt)
         rs, rl = self.convert_to_heading(signal)
-        return rs, rl
+        return rl/rs
 
     def reset(self):
         self.controller.reset()

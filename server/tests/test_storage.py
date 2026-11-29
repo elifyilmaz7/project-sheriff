@@ -311,3 +311,10 @@ def test_replay_max_gap(db_path):
         [m async for m in s.replay(mid, speed=1.0, max_gap=0.1)]
         return time.monotonic() - start
     assert run(with_storage(db_path, body)) < 0.5
+
+
+def test_mission_exists(db_path):
+    async def body(s):
+        mid = await s.start_mission()
+        return await s.mission_exists(mid), await s.mission_exists(mid + 1)
+    assert run(with_storage(db_path, body)) == (True, False)

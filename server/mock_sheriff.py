@@ -23,8 +23,8 @@ from server.validator import Validator
 
 import os
 
-# same access key rule as server.py: SHERIFF_KEY environment variable, default sheriff2026
-DEFAULT_URL = f"ws://localhost:8000/ws/vehicle?key={os.environ.get('SHERIFF_KEY', 'sheriff2026')}"
+# same access key rule as server.py: SHERIFF_KEY environment variable
+DEFAULT_URL = f"ws://localhost:8000/ws/vehicle?key={os.environ.get('SHERIFF_KEY', '')}"
 
 # (phase, seconds) — the mission the fake vehicle plays after START_MISSION
 # All 8 phases, including one target loss (document 4.2)

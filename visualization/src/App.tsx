@@ -6,32 +6,68 @@ import { CommandConsolePanel } from './panels/CommandConsolePanel';
 import { EventTimelinePanel } from './panels/EventTimelinePanel';
 import './App.css';
 
-const MissionDashboard: React.FC = () => {
-  const { mode, setMode, linkStatus, latest, sendCommand, simulateLinkCut } = useTelemetry();
+const DashboardLayout: React.FC = () => {
+  const {
+    latest,
+    linkStatus,
+    mode,
+    setMode,
+    wsUrl,
+    setWsUrl,
+    simulateDrop10s,
+    isDroppingLink,
+  } = useTelemetry();
 
   return (
     <div className="app-shell">
       <header className="top-bar">
-        <div className="brand">SHERIFF // MOD-UI Ground Station</div>
-        <div className="controls">
-          <span className={`badge ${linkStatus === 'LINK_LOST' ? 'danger' : 'ok'}`}>{linkStatus}</span>
-          <span className="badge phase">{latest?.phase ?? 'IDLE'}</span>
-          <button onClick={() => setMode(mode === 'MOCK' ? 'LIVE' : 'MOCK')}>
-            Mode: {mode}
-          </button>
-          {mode === 'MOCK' && (
-            <button onClick={simulateLinkCut}>Simulate Link Cut (10s)</button>
+        <div className="top-bar-left">
+          <span className="brand-title">SHERIFF // MOD-UI</span>
+          <span className={`badge status-${linkStatus.toLowerCase()}`}>{linkStatus}</span>
+          <span className="badge badge-neutral">
+            SOURCE: {latest?.source?.toUpperCase() ?? mode}
+          </span>
+          <span className="badge badge-neutral">SEQ: {latest?.seq ?? 0}</span>
+        </div>
+
+        <div className="top-bar-right">
+          <div className="mode-toggle">
+            <button
+              className={mode === 'MOCK' ? 'active' : ''}
+              onClick={() => setMode('MOCK')}
+            >
+              Mock (30 Hz)
+            </button>
+            <button
+              className={mode === 'WS' ? 'active' : ''}
+              onClick={() => setMode('WS')}
+            >
+              WebSocket
+            </button>
+          </div>
+
+          {mode === 'WS' && (
+            <input
+              className="ws-input"
+              type="text"
+              value={wsUrl}
+              onChange={(e) => setWsUrl(e.target.value)}
+              placeholder="ws://localhost:8765"
+            />
           )}
+
           <button
-            className="stop-btn"
-            onClick={() => sendCommand({ type: 'COMMAND', action: 'STOP' })}
+            className="drop-btn"
+            onClick={simulateDrop10s}
+            disabled={isDroppingLink}
+            title="UI-T4 Test: 10 sn paket akışını keser (3 sn içinde LINK_LOST beklenir)"
           >
-            STOP
+            {isDroppingLink ? 'Simulating Drop (10s)...' : 'Test 10s Link Drop'}
           </button>
         </div>
       </header>
 
-      <main className="grid-layout">
+      <main className="dashboard-grid">
         <DigitalTwinPanel />
         <TelemetryChartsPanel />
         <CommandConsolePanel />
@@ -41,10 +77,12 @@ const MissionDashboard: React.FC = () => {
   );
 };
 
-export default function App() {
+export function App() {
   return (
     <TelemetryProvider>
-      <MissionDashboard />
+      <DashboardLayout />
     </TelemetryProvider>
   );
 }
+
+export default App;

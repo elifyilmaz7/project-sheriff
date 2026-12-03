@@ -8,6 +8,13 @@ EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/project
 
 WorldInfo {
   basicTimeStep 16
+  contactProperties [
+    ContactProperties {
+      coulombFriction [
+        0.5
+      ]
+    }
+  ]
 }
 Viewpoint {
   orientation -0.08961957135508665 -0.5839701350989912 0.8068129980005261 5.9072509969935005
@@ -50,10 +57,10 @@ SolidBox {
     roughness 1
   }
 }
-RangeRoverSportSVRSimple {
+DEF OUTLAW RangeRoverSportSVRSimple {
   translation -39.98 28.54 0.4
   name "outlaw"
-  controller "outlaw_controller"
+  controller "<none>"
   sensorsSlotRear [
     SolidBox {
       translation -0.04 0 0.35
@@ -106,6 +113,7 @@ Robot {
         }
         RotationalMotor {
           name "FR_drive_motor"
+          maxTorque 200
         }
       ]
       endPoint Solid {
@@ -127,6 +135,8 @@ Robot {
           radius 0.35
         }
         physics Physics {
+          density -1
+          mass 5
         }
       }
     }
@@ -141,6 +151,7 @@ Robot {
         }
         RotationalMotor {
           name "BL_drive_motor"
+          maxTorque 200
         }
       ]
       endPoint Solid {
@@ -162,6 +173,8 @@ Robot {
           radius 0.35
         }
         physics Physics {
+          density -1
+          mass 5
         }
       }
     }
@@ -176,6 +189,7 @@ Robot {
         }
         RotationalMotor {
           name "BR_drive_motor"
+          maxTorque 200
         }
       ]
       endPoint Solid {
@@ -197,6 +211,8 @@ Robot {
           radius 0.35
         }
         physics Physics {
+          density -1
+          mass 5
         }
       }
     }
@@ -211,6 +227,7 @@ Robot {
         }
         RotationalMotor {
           name "FL_drive_motor"
+          maxTorque 200
         }
       ]
       endPoint Solid {
@@ -232,6 +249,8 @@ Robot {
           radius 0.35
         }
         physics Physics {
+          density -1
+          mass 5
         }
       }
     }
@@ -330,4 +349,9 @@ Robot {
     mass 150
   }
   controller "sheriff_controller"
+}
+Robot {
+  name "outlaw_mover"
+  controller "outlaw_controller"
+  supervisor TRUE
 }

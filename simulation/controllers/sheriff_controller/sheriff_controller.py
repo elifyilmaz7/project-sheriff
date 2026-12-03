@@ -13,6 +13,7 @@ import math
 from controller import Keyboard, Robot
 
 WHEEL_RADIUS = 0.35      # m, from the world file
+SCALE = 10               # the world is 10x the real car (ToF table too), so 1 m/s real = 10 m/s here; 1 = no scaling
 PAN_LIMIT = 75.0         # deg
 SPEED_LIMIT = 1.5        # m/s
 TOF_MAX = 2000           # mm, above this the reading is sent as null
@@ -68,9 +69,9 @@ class Manual:
 
     def commands(self, keys):
         if Keyboard.UP in keys:
-            self.speed = min(self.speed + 0.02, SPEED_LIMIT)
+            self.speed = min(self.speed + 0.05, SPEED_LIMIT)
         if Keyboard.DOWN in keys:
-            self.speed = max(self.speed - 0.02, -SPEED_LIMIT)
+            self.speed = max(self.speed - 0.05, -SPEED_LIMIT)
         if ord(" ") in keys:
             self.speed = 0.0
         if ord("J") in keys:
@@ -101,6 +102,7 @@ prev_pos = {n: None for n in names}
 seq = 0
 manual = Manual()
 mode = "AUTO"
+m_was_down = False
 print("SHERIFF: AUTO (fake scenario). Click the 3D view, M = drive by hand, arrows / J L K / SPACE in MANUAL")
 
 while robot.step(STEP_MS) != -1:
@@ -112,18 +114,20 @@ while robot.step(STEP_MS) != -1:
     while k != -1:
         keys.add(k)
         k = keyboard.getKey()
-    if ord("M") in keys:
+    m_down = ord("M") in keys
+    if m_down and not m_was_down:  # switch once per press, not every step while M is held
         mode = "MANUAL" if mode == "AUTO" else "AUTO"
         manual = Manual()
         print(f"SHERIFF: {mode}")
+    m_was_down = m_down
 
     # inputs: wheel speeds (m/s) and pan angle (deg)
     vl_ref, vr_ref, pan_ref = manual.commands(keys) if mode == "MANUAL" else get_commands(t)
     pan_ref = max(-PAN_LIMIT, min(PAN_LIMIT, pan_ref))
     for n in ("FL", "BL"):
-        motors[n].setVelocity(vl_ref / WHEEL_RADIUS)
+        motors[n].setVelocity(vl_ref * SCALE / WHEEL_RADIUS)
     for n in ("FR", "BR"):
-        motors[n].setVelocity(vr_ref / WHEEL_RADIUS)
+        motors[n].setVelocity(vr_ref * SCALE / WHEEL_RADIUS)
     pan_motor.setPosition(math.radians(pan_ref))
 
     # outputs: encoder speeds from the change in wheel angle
@@ -133,7 +137,7 @@ while robot.step(STEP_MS) != -1:
         if prev_pos[n] is None or math.isnan(pos):
             speeds[n] = 0.0
         else:
-            speeds[n] = (pos - prev_pos[n]) / dt * WHEEL_RADIUS
+            speeds[n] = (pos - prev_pos[n]) / dt * WHEEL_RADIUS / SCALE   # back to real m/s
         prev_pos[n] = pos
     vl = (speeds["FL"] + speeds["BL"]) / 2
     vr = (speeds["FR"] + speeds["BR"]) / 2

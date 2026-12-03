@@ -91,6 +91,7 @@ export const DigitalTwinPanel: React.FC = () => {
   const [mjpegUrl, setMjpegUrl] = useState<string>('http://localhost:8000/video_feed');
   const [mjpegConnected, setMjpegConnected] = useState<boolean>(false);
   const [viewPreset, setViewPreset] = useState<CameraViewPreset>('CHASE');
+  const [webglError, setWebglError] = useState<string | null>(null);
 
   const activePacket = uiT2Active ? UI_T2_SAMPLE : latest;
   const latestRef = useRef<TelemetryInputPacket | null>(activePacket);
@@ -149,7 +150,22 @@ export const DigitalTwinPanel: React.FC = () => {
       30
     );
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    let renderer: THREE.WebGLRenderer;
+     try {
+       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+     } catch {
+       try {
+         renderer = new THREE.WebGLRenderer({
+           antialias: false,
+           failIfMajorPerformanceCaveat: false,
+         });
+       } catch (err) {
+         setWebglError(err instanceof Error ? err.message : 'WebGL context unavailable');
+         return;
+       }
+     }
+     setWebglError(null);
+    
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(host.clientWidth, host.clientHeight);
     host.appendChild(renderer.domElement);
@@ -687,7 +703,27 @@ export const DigitalTwinPanel: React.FC = () => {
       <div className="twin-body">
         <div className="twin-viewport-wrap">
           <div ref={containerRef} className="twin-canvas-host" />
-
+          {webglError && (
+             <div
+               style={{
+                 position: 'absolute',
+                 inset: 0,
+                 display: 'flex',
+                 flexDirection: 'column',
+                 alignItems: 'center',
+                 justifyContent: 'center',
+                 padding: '1rem',
+                 textAlign: 'center',
+                 color: '#94a3b8',
+                 fontSize: '0.8rem',
+                 gap: '0.4rem',
+               }}
+             >
+               <strong style={{ color: '#f87171' }}>3D WebGL Bağlamı Oluşturulamadı</strong>
+               <span>{webglError}</span>
+               <span>VirtualBox Display ayarlarından Enable 3D Acceleration seçeneğini açın.</span>
+             </div>
+           )}
           <div className="twin-hud-top">
             <div className="twin-hud-pills">
               <span className="twin-pill">PHASE: {activePacket?.phase ?? 'N/A'}</span>

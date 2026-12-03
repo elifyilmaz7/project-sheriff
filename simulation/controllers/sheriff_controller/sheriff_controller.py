@@ -1,32 +1,110 @@
-"""sheriff_controller controller."""
+# SHERIFF controller for the module demo: fake commands in, virtual sensor data out
 
-# You may need to import some classes of the controller module. Ex:
-#  from controller import Robot, Motor, DistanceSensor
+import json
+import math
+
 from controller import Robot
 
-# create the Robot instance.
+WHEEL_RADIUS = 0.35      # m, from the world file
+PAN_LIMIT = 75.0         # deg
+TOF_MAX = 2000           # mm, above this the reading is sent as null
+STEP_MS = 32             # 2 x basicTimeStep (16 ms), about 30 Hz
+
 robot = Robot()
 
-# get the time step of the current world.
-timestep = int(robot.getBasicTimeStep())
+# wheels: drive motors and encoders, left = FL, BL and right = FR, BR
+names = ["FL", "BL", "FR", "BR"]
+motors = {}
+encoders = {}
+for n in names:
+    motors[n] = robot.getDevice(n + "_drive_motor")
+    motors[n].setPosition(float("inf"))  # speed control mode
+    motors[n].setVelocity(0.0)
+    encoders[n] = robot.getDevice(n + "_drive_encoder")
+    encoders[n].enable(STEP_MS)
 
-# You should insert a getDevice-like function in order to get the
-# instance of a device of the robot. Something like:
-#  motor = robot.getDevice('motorname')
-#  ds = robot.getDevice('dsname')
-#  ds.enable(timestep)
+pan_motor = robot.getDevice("pan_motor")
+pan_sensor = robot.getDevice("pan_sensor")
+pan_sensor.enable(STEP_MS)
 
-# Main loop:
-# - perform simulation steps until Webots is stopping the controller
-while robot.step(timestep) != -1:
-    # Read the sensors:
-    # Enter here functions to read sensor data, like:
-    #  val = ds.getValue()
+camera = robot.getDevice("front_camera")
+camera.enable(STEP_MS)
 
-    # Process sensor data here.
+tofs = [robot.getDevice(n) for n in ("tof_left", "tof_center", "tof_right")]
+for s in tofs:
+    s.enable(STEP_MS)
 
-    # Enter here functions to send actuator commands, like:
-    #  motor.setPosition(10.0)
-    pass
 
-# Enter here exit cleanup code.
+# Fake scenario instead of the Control module, replace this function with Control later
+def get_commands(t):
+    t = t % 16.0  # the scenario repeats every 16 s
+    if t < 3:
+        return 0.5, 0.5, 0.0            # straight
+    if t < 6:
+        return 0.6, 0.2, 0.0            # turn right
+    if t < 9:
+        return 0.2, 0.6, 0.0            # turn left
+    if t < 13:
+        pan = PAN_LIMIT * math.sin((t - 9) / 4 * 2 * math.pi)
+        return 0.0, 0.0, pan            # stop and sweep the camera
+    return 1.0, 1.0, 30.0               # faster, camera turned 30 deg
+
+
+def read_tof(sensor):
+    value = sensor.getValue()
+    if value >= TOF_MAX:
+        return None
+    return int(value)
+
+
+log = open("sim_telemetry.jsonl", "w", encoding="utf-8")
+prev_pos = {n: None for n in names}
+seq = 0
+
+while robot.step(STEP_MS) != -1:
+    t = robot.getTime()
+    dt = STEP_MS / 1000.0
+
+    # inputs: wheel speeds (m/s) and pan angle (deg)
+    vl_ref, vr_ref, pan_ref = get_commands(t)
+    pan_ref = max(-PAN_LIMIT, min(PAN_LIMIT, pan_ref))
+    for n in ("FL", "BL"):
+        motors[n].setVelocity(vl_ref / WHEEL_RADIUS)
+    for n in ("FR", "BR"):
+        motors[n].setVelocity(vr_ref / WHEEL_RADIUS)
+    pan_motor.setPosition(math.radians(pan_ref))
+
+    # outputs: encoder speeds from the change in wheel angle
+    speeds = {}
+    for n in names:
+        pos = encoders[n].getValue()
+        if prev_pos[n] is None or math.isnan(pos):
+            speeds[n] = 0.0
+        else:
+            speeds[n] = (pos - prev_pos[n]) / dt * WHEEL_RADIUS
+        prev_pos[n] = pos
+    vl = (speeds["FL"] + speeds["BL"]) / 2
+    vr = (speeds["FR"] + speeds["BR"]) / 2
+
+    pan_deg = math.degrees(pan_sensor.getValue())
+    tof = [read_tof(s) for s in tofs]
+    image = camera.getImage()  # 640x480 frame, this goes to Image Processing later
+
+    # telemetry with the same fields as the real vehicle, no target detection in this demo
+    msg = {
+        "type": "telemetry", "source": "sim", "seq": seq, "t": round(t, 3), "phase": "PATROL",
+        "visible": False, "det_source": None, "err_x": None, "ex_norm": None, "w": None, "conf": None,
+        "target_dist_m": None, "pan_deg": round(pan_deg, 2), "heading_err_deg": None, "target_heading_deg": None,
+        "vl_ref": vl_ref, "vr_ref": vr_ref, "vl": round(vl, 3), "vr": round(vr, 3),
+        "motors_m4": [round(speeds[n], 3) for n in names],
+        "tof": tof, "battery_v": 12.6, "wd": 0, "capture_count_s": 0,  # no battery in the simulation
+    }
+    log.write(json.dumps(msg) + "\n")
+    seq += 1
+
+    # print about once per second
+    if seq % 30 == 0:
+        print(f"t={t:5.1f}s | cmd vl={vl_ref:.2f} vr={vr_ref:.2f} pan={pan_ref:6.1f} | "
+              f"measured vl={vl:.2f} vr={vr:.2f} pan={pan_deg:6.1f} | tof={tof} | image={camera.getWidth()}x{camera.getHeight()}")
+
+log.close()

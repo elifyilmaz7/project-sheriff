@@ -114,6 +114,7 @@ Robot {
         RotationalMotor {
           name "FR_drive_motor"
           maxTorque 200
+          maxVelocity 50
         }
       ]
       endPoint Solid {
@@ -152,6 +153,7 @@ Robot {
         RotationalMotor {
           name "BL_drive_motor"
           maxTorque 200
+          maxVelocity 50
         }
       ]
       endPoint Solid {
@@ -190,6 +192,7 @@ Robot {
         RotationalMotor {
           name "BR_drive_motor"
           maxTorque 200
+          maxVelocity 50
         }
       ]
       endPoint Solid {
@@ -228,6 +231,7 @@ Robot {
         RotationalMotor {
           name "FL_drive_motor"
           maxTorque 200
+          maxVelocity 50
         }
       ]
       endPoint Solid {

@@ -23,14 +23,19 @@ const DEFAULT_VISIBILITY: Record<PanelId, boolean> = {
   timeline: true,
 };
 
-const DashboardLayout: React.FC = () => {
+export const DashboardLayout: React.FC = () => {
   const {
     latest,
     linkStatus,
+    linkMetrics,
+    measuredHz,
     mode,
     setMode,
     wsUrl,
     setWsUrl,
+    wsKey,
+    setWsKey,
+    reconnectWs,
     simulateDrop10s,
     isDroppingLink,
   } = useTelemetry();
@@ -39,7 +44,6 @@ const DashboardLayout: React.FC = () => {
     useState<Record<PanelId, boolean>>(DEFAULT_VISIBILITY);
   const [maximizedPanel, setMaximizedPanel] = useState<PanelId | null>(null);
 
-  // Resizable split ratios (%)
   const [leftWidthPct, setLeftWidthPct] = useState<number>(58);
   const [rightTopHeightPct, setRightTopHeightPct] = useState<number>(50);
   const [rightBottomLeftPct, setRightBottomLeftPct] = useState<number>(54);
@@ -55,7 +59,6 @@ const DashboardLayout: React.FC = () => {
     }
     setVisiblePanels((prev) => {
       const next = { ...prev, [id]: !prev[id] };
-      // Prevent closing the very last open panel
       if (!Object.values(next).some(Boolean)) {
         return prev;
       }
@@ -138,7 +141,7 @@ const DashboardLayout: React.FC = () => {
             <button
               className="mc-win-btn close"
               onClick={() => togglePanel(id)}
-              title="Hide Window (Re-open from Top Bar)"
+              title="Hide Panel (Re-open from Top Bar)"
             >
               ✕
             </button>
@@ -158,6 +161,13 @@ const DashboardLayout: React.FC = () => {
     : 100;
   const lowBattery = latest !== null && latest.battery_v < 10.8;
 
+  const formattedLoss =
+    linkMetrics !== null
+      ? `${(linkMetrics.loss_rate <= 1 ? linkMetrics.loss_rate * 100 : linkMetrics.loss_rate).toFixed(1)}%`
+      : '--';
+  const formattedRtt =
+    linkMetrics !== null ? `${Math.round(linkMetrics.rtt_ms)} ms` : '-- ms';
+
   return (
     <div className="mc-shell">
       {/* MISSION CONTROL TITLE / TOP BAR */}
@@ -173,9 +183,9 @@ const DashboardLayout: React.FC = () => {
 
           <div className="mc-divider" />
 
-          {/* WINDOW MANAGER TOGGLES */}
-          <div className="mc-toolbar-group" title="Toggle Dashboard Windows">
-            <span className="mc-group-label">WINDOWS</span>
+          {/* PANEL MANAGER TOGGLES */}
+          <div className="mc-toolbar-group" title="Toggle Dashboard Panels">
+            <span className="mc-group-label">PANELS</span>
             {PANEL_META.map((p) => {
               const active = visiblePanels[p.id];
               return (
@@ -222,13 +232,32 @@ const DashboardLayout: React.FC = () => {
           </div>
 
           {mode === 'WS' && (
-            <input
-              className="mc-ws-input"
-              type="text"
-              value={wsUrl}
-              onChange={(e) => setWsUrl(e.target.value)}
-              placeholder="ws://localhost:8765"
-            />
+            <>
+              <input
+                className="mc-ws-input"
+                type="text"
+                aria-label="WebSocket URL"
+                value={wsUrl}
+                onChange={(e) => setWsUrl(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && reconnectWs()}
+                placeholder="ws://localhost:8000/ws/ui"
+              />
+              <input
+                className="mc-ws-input"
+                style={{ width: '115px' }}
+                type="password"
+                aria-label="Access Key"
+                autoComplete="off"
+                value={wsKey}
+                onChange={(e) => setWsKey(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && reconnectWs()}
+                placeholder="Access Key"
+                title="Sent as ?key=... query parameter (masked for projector safety)"
+              />
+              <button className="mc-ghost-btn" onClick={reconnectWs} title="Connect / Reconnect WS">
+                Connect
+              </button>
+            </>
           )}
 
           <button
@@ -239,6 +268,21 @@ const DashboardLayout: React.FC = () => {
           >
             {isDroppingLink ? 'DROPPING (10s)...' : 'TEST LINK DROP'}
           </button>
+
+          {/* SERVER LINK METRICS (LOSS & RTT) */}
+          <div
+            className="mc-link-pill"
+            style={{
+              backgroundColor: 'rgba(15, 23, 42, 0.85)',
+              color: '#94a3b8',
+              border: '1px solid #334155',
+            }}
+            title="Server Link Telemetry (loss_rate & rtt_ms)"
+          >
+            <span>LOSS {formattedLoss}</span>
+            <span>·</span>
+            <span>{formattedRtt}</span>
+          </div>
 
           <div className={`mc-link-pill status-${linkStatus.toLowerCase()}`}>
             <span className="mc-link-dot" />
@@ -252,7 +296,7 @@ const DashboardLayout: React.FC = () => {
         {maximizedPanel ? (
           <div className="mc-single-pane">
             {maximizedPanel === 'twin' &&
-              renderWindowFrame('twin', 'PNL-01 // 3D DIGITAL TWIN & VIDEO', <DigitalTwinPanel />)}
+              renderWindowFrame('twin', 'PNL-01 // 3D DIGITAL TWIN & OPTICAL VIEWPORT', <DigitalTwinPanel />)}
             {maximizedPanel === 'charts' &&
               renderWindowFrame(
                 'charts',
@@ -274,7 +318,6 @@ const DashboardLayout: React.FC = () => {
           </div>
         ) : (
           <>
-            {/* LEFT PRIMARY STAGE (3D DIGITAL TWIN) */}
             {visiblePanels.twin && (
               <div
                 className="mc-pane"
@@ -290,7 +333,6 @@ const DashboardLayout: React.FC = () => {
               </div>
             )}
 
-            {/* VERTICAL SPLITTER: LEFT STAGE <-> RIGHT DOCK */}
             {visiblePanels.twin && hasRightPanels && (
               <div
                 className={`mc-splitter vertical ${activeDrag === 'main-h' ? 'dragging' : ''}`}
@@ -299,7 +341,6 @@ const DashboardLayout: React.FC = () => {
               />
             )}
 
-            {/* RIGHT SECONDARY DOCK */}
             {hasRightPanels && (
               <div
                 className="mc-right-dock"
@@ -308,7 +349,6 @@ const DashboardLayout: React.FC = () => {
                   width: visiblePanels.twin ? `calc(${100 - leftWidthPct}% - 6px)` : '100%',
                 }}
               >
-                {/* TOP RIGHT: TELEMETRY CHARTS */}
                 {visiblePanels.charts && (
                   <div
                     className="mc-pane"
@@ -318,13 +358,12 @@ const DashboardLayout: React.FC = () => {
                   >
                     {renderWindowFrame(
                       'charts',
-                      'PNL-02 // REAL-TIME CONTROL TELEMETRY (30 Hz)',
+                      'PNL-02 // REAL-TIME CONTROL TELEMETRY',
                       <TelemetryChartsPanel />
                     )}
                   </div>
                 )}
 
-                {/* HORIZONTAL SPLITTER: CHARTS <-> CONSOLE/TIMELINE */}
                 {visiblePanels.charts && hasBottomRightPanels && (
                   <div
                     className={`mc-splitter horizontal ${
@@ -335,7 +374,6 @@ const DashboardLayout: React.FC = () => {
                   />
                 )}
 
-                {/* BOTTOM RIGHT: CONSOLE & TIMELINE */}
                 {hasBottomRightPanels && (
                   <div
                     className="mc-bottom-row"
@@ -429,9 +467,9 @@ const DashboardLayout: React.FC = () => {
             <span className="mc-stat-key">HW WD:</span>
             <strong>{latest?.wd === 1 ? 'TRIPPED (1)' : 'NOMINAL (0)'}</strong>
           </span>
-          <span className="mc-stat">
+          <span className="mc-stat" data-testid="measured-rate">
             <span className="mc-stat-key">RATE:</span>
-            <strong>30 Hz</strong>
+            <strong>{measuredHz.toFixed(1)} Hz</strong>
           </span>
         </div>
       </footer>

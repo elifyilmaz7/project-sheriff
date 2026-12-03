@@ -8,11 +8,15 @@ import React, {
 } from 'react';
 import type {
   AckPacket,
+  LinkMetricsPacket,
   MissionEventPacket,
   MissionPhase,
   OperatorOutputCommand,
   TelemetryInputPacket,
 } from '../types/sheriff';
+import { buildAuthenticatedWsUrl, validateMockCommand } from './validation';
+
+export { validateMockCommand } from './validation';
 
 export type DataSourceMode = 'MOCK' | 'WS';
 export type LinkStatus = 'CONNECTED' | 'LINK_LOST' | 'DISCONNECTED';
@@ -22,10 +26,15 @@ interface TelemetryContextValue {
   history: TelemetryInputPacket[];
   events: MissionEventPacket[];
   linkStatus: LinkStatus;
+  linkMetrics: LinkMetricsPacket | null;
+  measuredHz: number;
   mode: DataSourceMode;
   setMode: (mode: DataSourceMode) => void;
   wsUrl: string;
   setWsUrl: (url: string) => void;
+  wsKey: string;
+  setWsKey: (key: string) => void;
+  reconnectWs: () => void;
   sendCommand: (cmd: Omit<OperatorOutputCommand, 'cmd_id'>) => void;
   lastSentCmd: OperatorOutputCommand | null;
   lastAck: AckPacket | null;
@@ -39,7 +48,9 @@ const TelemetryContext = createContext<TelemetryContextValue | undefined>(undefi
 const MAX_HISTORY = 300; // 10 seconds @ 30 Hz
 const MAX_EVENTS = 200;
 const WATCHDOG_TIMEOUT_MS = 3000;
-const CAMERA_HALF_FOV_DEG = 30; // 60 deg horizontal FOV (Section 3.2.2)
+const RATE_WINDOW_MS = 2000;
+const CAMERA_HALF_FOV_DEG = 30;
+const DEFAULT_WS_URL = 'ws://localhost:8000/ws/ui';
 
 const PHASE_SEQUENCE: MissionPhase[] = [
   'PATROL',
@@ -53,53 +64,18 @@ const PHASE_SEQUENCE: MissionPhase[] = [
   'NOTIFY',
 ];
 
-function validateMockCommand(cmd: OperatorOutputCommand): AckPacket {
-  if (cmd.type === 'TUNE_PARAMS') {
-    if (cmd.vmax !== undefined && (cmd.vmax < 0.1 || cmd.vmax > 1.5)) {
-      return { type: 'ack', cmd_id: cmd.cmd_id, ok: false, reason: 'out_of_range' };
-    }
-    if (cmd.w_ref !== undefined && (cmd.w_ref < 20 || cmd.w_ref > 400)) {
-      return { type: 'ack', cmd_id: cmd.cmd_id, ok: false, reason: 'out_of_range' };
-    }
-    if (
-      cmd.capture_dist_m !== undefined &&
-      (cmd.capture_dist_m < 0.3 || cmd.capture_dist_m > 3.0)
-    ) {
-      return { type: 'ack', cmd_id: cmd.cmd_id, ok: false, reason: 'out_of_range' };
-    }
-    if (
-      cmd.capture_time_s !== undefined &&
-      (cmd.capture_time_s < 0.5 || cmd.capture_time_s > 15.0)
-    ) {
-      return { type: 'ack', cmd_id: cmd.cmd_id, ok: false, reason: 'out_of_range' };
-    }
-    const pidGroups = [cmd.servo_pid, cmd.steer_pid, cmd.speed_pid];
-    for (const pid of pidGroups) {
-      if (pid && pid.some((gain) => gain < 0 || gain > 20)) {
-        return { type: 'ack', cmd_id: cmd.cmd_id, ok: false, reason: 'out_of_range' };
-      }
-    }
-  }
-
-  if (cmd.type === 'SERVO_OVERRIDE') {
-    if (
-      cmd.servo_override_deg !== undefined &&
-      (cmd.servo_override_deg < -75 || cmd.servo_override_deg > 75)
-    ) {
-      return { type: 'ack', cmd_id: cmd.cmd_id, ok: false, reason: 'out_of_range' };
-    }
-  }
-
-  return { type: 'ack', cmd_id: cmd.cmd_id, ok: true };
-}
-
 export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [mode, setMode] = useState<DataSourceMode>('MOCK');
-  const [wsUrl, setWsUrl] = useState<string>('ws://localhost:8765');
+  const [wsUrl, setWsUrl] = useState<string>(DEFAULT_WS_URL);
+  const [wsKey, setWsKey] = useState<string>('');
+  const [wsConnectNonce, setWsConnectNonce] = useState<number>(0);
+
   const [latest, setLatest] = useState<TelemetryInputPacket | null>(null);
   const [history, setHistory] = useState<TelemetryInputPacket[]>([]);
   const [events, setEvents] = useState<MissionEventPacket[]>([]);
   const [linkStatus, setLinkStatus] = useState<LinkStatus>('CONNECTED');
+  const [linkMetrics, setLinkMetrics] = useState<LinkMetricsPacket | null>(null);
+  const [measuredHz, setMeasuredHz] = useState<number>(0);
   const [lastSentCmd, setLastSentCmd] = useState<OperatorOutputCommand | null>(null);
   const [lastAck, setLastAck] = useState<AckPacket | null>(null);
   const [isDroppingLink, setIsDroppingLink] = useState<boolean>(false);
@@ -107,6 +83,7 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const seqRef = useRef<number>(0);
   const startTimeRef = useRef<number>(Date.now());
   const lastPacketTimeRef = useRef<number>(Date.now());
+  const packetTimestampsRef = useRef<number[]>([]);
   const cmdIdRef = useRef<number>(1);
   const prevPhaseRef = useRef<MissionPhase>('PATROL');
   const wsRef = useRef<WebSocket | null>(null);
@@ -114,15 +91,34 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const manualServoRef = useRef<{ enabled: boolean; deg: number }>({ enabled: false, deg: 0 });
   const currentPanRef = useRef<number>(0);
 
-  const pushTelemetry = useCallback((pkt: TelemetryInputPacket) => {
-    lastPacketTimeRef.current = Date.now();
-    setLatest(pkt);
-    setLinkStatus('CONNECTED');
-    setHistory((prev) => {
-      const next = prev.length >= MAX_HISTORY ? prev.slice(prev.length - MAX_HISTORY + 1) : prev;
-      return [...next, pkt];
-    });
+  const computeMeasuredHz = useCallback((now: number) => {
+    const cutoff = now - RATE_WINDOW_MS;
+    const recent = packetTimestampsRef.current.filter((ts) => ts >= cutoff);
+    packetTimestampsRef.current = recent;
+    if (recent.length === 0) {
+      setMeasuredHz(0);
+      return;
+    }
+    const hz = recent.length / (RATE_WINDOW_MS / 1000);
+    setMeasuredHz(Number(hz.toFixed(1)));
   }, []);
+
+  const pushTelemetry = useCallback(
+    (pkt: TelemetryInputPacket) => {
+      const now = Date.now();
+      lastPacketTimeRef.current = now;
+      packetTimestampsRef.current.push(now);
+      computeMeasuredHz(now);
+
+      setLatest(pkt);
+      setLinkStatus('CONNECTED');
+      setHistory((prev) => {
+        const next = prev.length >= MAX_HISTORY ? prev.slice(prev.length - MAX_HISTORY + 1) : prev;
+        return [...next, pkt];
+      });
+    },
+    [computeMeasuredHz]
+  );
 
   const pushEvent = useCallback((evt: MissionEventPacket) => {
     setEvents((prev) => {
@@ -140,10 +136,16 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setIsDroppingLink(true);
   }, []);
 
-  // Watchdog timer: flags LINK_LOST if no packet arrives within 3 seconds
+  const reconnectWs = useCallback(() => {
+    setWsConnectNonce((n) => n + 1);
+  }, []);
+
+  // Watchdog timer & live message-rate decay
   useEffect(() => {
     const wdTimer = window.setInterval(() => {
       const now = Date.now();
+      computeMeasuredHz(now);
+
       if (now >= dropUntilRef.current && isDroppingLink) {
         setIsDroppingLink(false);
       }
@@ -159,14 +161,16 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }, 250);
 
     return () => window.clearInterval(wdTimer);
-  }, [mode, isDroppingLink]);
+  }, [mode, isDroppingLink, computeMeasuredHz]);
 
   // 30 Hz Kinematically Consistent Mock Engine
   useEffect(() => {
     if (mode !== 'MOCK') return;
 
     lastPacketTimeRef.current = Date.now();
+    packetTimestampsRef.current = [];
     setLinkStatus('CONNECTED');
+    setLinkMetrics({ type: 'link', status: 'SIM_OK', loss_rate: 0, rtt_ms: 12 });
 
     const interval = window.setInterval(() => {
       if (Date.now() < dropUntilRef.current) {
@@ -191,13 +195,8 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
 
-      // 1. Independent OUTLAW world azimuth relative to SHERIFF chassis (-42 to +42 deg)
       const outlawAzimuthDeg = Math.sin(t * 0.52) * 30 + Math.cos(t * 0.21) * 12;
 
-      // 2. 1D Camera Pan Servo behavior:
-      // - Manual SERVO_OVERRIDE locks pan_deg directly
-      // - PATROL / LOST sweeps search pattern
-      // - Active tracking phases smoothly converge pan_deg toward outlawAzimuthDeg
       let desiredPan = 0;
       if (manualServoRef.current.enabled) {
         desiredPan = manualServoRef.current.deg;
@@ -212,7 +211,6 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         currentPanRef.current + (desiredPan - currentPanRef.current) * trackingGain;
       const panDeg = Number(Math.max(-75, Math.min(75, currentPanRef.current)).toFixed(2));
 
-      // 3. Relative optical angle error between target and camera centerline
       const opticalErrDeg = outlawAzimuthDeg - panDeg;
       const outOfCameraFov = Math.abs(opticalErrDeg) > CAMERA_HALF_FOV_DEG;
       const isTargetLost = phase === 'LOST' || phase === 'PATROL' || outOfCameraFov;
@@ -224,7 +222,6 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         : Number(Math.max(-1, Math.min(1, Math.tan(errRad) / Math.tan(halfFovRad))).toFixed(3));
       const errX = exNorm !== null ? Number((exNorm * 320).toFixed(1)) : null;
 
-      // 4. Chassis steering & wheel velocities
       const baseSpeed =
         phase === 'PATROL'
           ? 0.42
@@ -290,11 +287,15 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         battery_v: Number(Math.max(11.1, 12.4 - (t % 600) * 0.0015).toFixed(2)),
         wd: 0,
         capture_count_s:
-          phase === 'DOCUMENT' ? Math.min(3, Math.floor((seq % 90) / 30) + 1) : phase === 'NOTIFY' ? 3 : 0,
+          phase === 'DOCUMENT'
+            ? Math.min(3, Math.floor((seq % 90) / 30) + 1)
+            : phase === 'NOTIFY'
+            ? 3
+            : 0,
       };
 
       pushTelemetry(pkt);
-    }, 33); // ~30 Hz
+    }, 33);
 
     return () => window.clearInterval(interval);
   }, [mode, pushTelemetry, pushEvent]);
@@ -309,8 +310,19 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return;
     }
 
+    packetTimestampsRef.current = [];
+    setMeasuredHz(0);
+    setLinkMetrics(null);
     setLinkStatus('DISCONNECTED');
-    const ws = new WebSocket(wsUrl);
+
+    const targetUrl = buildAuthenticatedWsUrl(wsUrl, wsKey);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(targetUrl);
+    } catch {
+      setLinkStatus('DISCONNECTED');
+      return;
+    }
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -328,6 +340,13 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           pushEvent(data as MissionEventPacket);
         } else if (data.type === 'ack') {
           setLastAck(data as AckPacket);
+        } else if (data.type === 'link') {
+          setLinkMetrics({
+            type: 'link',
+            status: typeof data.status === 'string' ? data.status : undefined,
+            loss_rate: Number(data.loss_rate ?? 0),
+            rtt_ms: Number(data.rtt_ms ?? 0),
+          });
         }
       } catch {
         // Ignore malformed packets
@@ -344,8 +363,12 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     return () => {
       ws.close();
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
     };
-  }, [mode, wsUrl, pushTelemetry, pushEvent]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, wsConnectNonce, pushTelemetry, pushEvent]);
 
   const sendCommand = useCallback(
     (partialCmd: Omit<OperatorOutputCommand, 'cmd_id'>) => {
@@ -355,6 +378,21 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       };
       setLastSentCmd(cmd);
 
+      if (mode === 'WS') {
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+          setLastAck({
+            type: 'ack',
+            cmd_id: cmd.cmd_id,
+            ok: false,
+            reason: 'not connected',
+          });
+          return;
+        }
+        wsRef.current.send(JSON.stringify(cmd));
+        return;
+      }
+
+      // MOCK mode execution & validation
       if (cmd.type === 'SERVO_OVERRIDE') {
         manualServoRef.current = {
           enabled: Boolean(cmd.servo_override_en),
@@ -362,24 +400,20 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         };
       }
 
-      if (mode === 'WS' && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify(cmd));
-      } else {
-        const ack = validateMockCommand(cmd);
-        window.setTimeout(() => {
-          setLastAck(ack);
-          if (cmd.type === 'COMMAND' && cmd.action) {
-            pushEvent({
-              type: 'event',
-              source: 'sim',
-              seq: seqRef.current,
-              t: Number(((Date.now() - startTimeRef.current) / 1000).toFixed(3)),
-              event: `OPERATOR_${cmd.action}`,
-              phase: prevPhaseRef.current,
-            });
-          }
-        }, 40);
-      }
+      const ack = validateMockCommand(cmd);
+      window.setTimeout(() => {
+        setLastAck(ack);
+        if (ack.ok && cmd.type === 'COMMAND' && cmd.action) {
+          pushEvent({
+            type: 'event',
+            source: 'sim',
+            seq: seqRef.current,
+            t: Number(((Date.now() - startTimeRef.current) / 1000).toFixed(3)),
+            event: `OPERATOR_${cmd.action}`,
+            phase: prevPhaseRef.current,
+          });
+        }
+      }, 40);
     },
     [mode, pushEvent]
   );
@@ -391,10 +425,15 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         history,
         events,
         linkStatus,
+        linkMetrics,
+        measuredHz,
         mode,
         setMode,
         wsUrl,
         setWsUrl,
+        wsKey,
+        setWsKey,
+        reconnectWs,
         sendCommand,
         lastSentCmd,
         lastAck,

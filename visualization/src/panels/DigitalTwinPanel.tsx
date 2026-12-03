@@ -87,7 +87,7 @@ export const DigitalTwinPanel: React.FC = () => {
   const { latest, lastSentCmd } = useTelemetry();
 
   const [uiT2Active, setUiT2Active] = useState<boolean>(false);
-  const [showMjpeg, setShowMjpeg] = useState<boolean>(false);
+  const showMjpeg = false;
   const [mjpegUrl, setMjpegUrl] = useState<string>('http://localhost:8000/video_feed');
   const [mjpegConnected, setMjpegConnected] = useState<boolean>(false);
   const [viewPreset, setViewPreset] = useState<CameraViewPreset>('CHASE');
@@ -681,14 +681,13 @@ export const DigitalTwinPanel: React.FC = () => {
             Side
           </button>
           <button
-            className={`twin-btn ${showMjpeg ? 'active' : ''}`}
-            onClick={() => {
-              setShowMjpeg((prev) => !prev);
-              setMjpegConnected(false);
-            }}
-            title="Toggle optional MJPEG-over-HTTP preview from Raspberry Pi"
+            type="button"
+            disabled
+            className="twin-btn"
+            style={{ opacity: 0.45, cursor: 'not-allowed' }}
+            title="MJPEG stream endpoint disabled for demo"
           >
-            {showMjpeg ? 'MJPEG: ON' : 'MJPEG: OFF'}
+            MJPEG: OFF
           </button>
           <button
             className={`twin-btn ${uiT2Active ? 'test-active' : ''}`}

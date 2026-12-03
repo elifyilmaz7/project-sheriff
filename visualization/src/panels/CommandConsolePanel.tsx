@@ -1,321 +1,338 @@
-import { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useTelemetry } from '../core/TelemetryProvider';
+import { formatAckStatus, TUNING_LIMITS } from '../core/validation';
 
-type Pid = [number, number, number];
-
-const styles = `
-.cc-btn {
-  font-size: 15px;
-  font-weight: 600;
-  padding: 10px 14px;
-  border-radius: 6px;
-  border: 1px solid #2a3a5a;
-  background: #1b2a4a;
-  color: #e6f0ff;
-  cursor: pointer;
-  transition: transform 0.12s ease, filter 0.2s ease;
-}
-.cc-btn:hover { filter: brightness(1.2); }
-.cc-btn:active { transform: scale(0.95); }
-.cc-btn-stop {
-  background: #c62828;
-  border-color: #ff5a5a;
-  color: #ffffff;
-}
-.cc-btn-send {
-  background: #1f6feb;
-  border-color: #58a6ff;
-  color: #ffffff;
-}
-.cc-flash { animation: cc-pulse 0.45s ease-out; }
-@keyframes cc-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.9); }
-  100% { box-shadow: 0 0 0 12px rgba(88, 166, 255, 0); }
-}
-.cc-input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 6px 8px;
-  font-size: 14px;
-  border-radius: 4px;
-  border: 1px solid #2a3a5a;
-  background: #0b0f19;
-  color: #e6f0ff;
-}
-.cc-section {
-  margin-top: 14px;
-  padding-top: 10px;
-  border-top: 1px solid #2a3a5a;
-}
-.cc-section h4 {
-  margin: 0 0 8px 0;
-  color: #58a6ff;
-  font-size: 15px;
-}
-.cc-label {
-  display: block;
-  margin-top: 8px;
-  font-size: 14px;
-  color: #c9d6ea;
-}
-`;
-
-// One PID group: three sliders for Kp, Ki, Kd
-function PidGroup({
-  label,
-  values,
-  onChange,
-}: {
-  label: string;
-  values: Pid;
-  onChange: (v: Pid) => void;
-}) {
-  const names = ['Kp', 'Ki', 'Kd'];
-  return (
-    <div style={{ marginTop: 8 }}>
-      <strong style={{ fontSize: 14, color: '#e6f0ff' }}>{label}</strong>
-      {values.map((v, i) => (
-        <label key={names[i]} className="cc-label">
-          {names[i]}: <span style={{ color: '#58a6ff' }}>{v.toFixed(2)}</span>
-          <input
-            type="range"
-            min={0}
-            max={5}
-            step={0.01}
-            value={v}
-            style={{ width: '100%', accentColor: '#1f6feb' }}
-            onChange={(e) => {
-              const next = [...values] as Pid;
-              next[i] = Number(e.target.value);
-              onChange(next);
-            }}
-          />
-        </label>
-      ))}
-    </div>
-  );
-}
-
-export function CommandConsolePanel() {
+export const CommandConsolePanel: React.FC = () => {
   const { sendCommand, lastSentCmd, lastAck } = useTelemetry();
 
-  // Short visual "pulse" on the button that was just pressed
-  const [flashKey, setFlashKey] = useState<string | null>(null);
+  const [vmax, setVmax] = useState<number>(0.95);
+  const [wRef, setWRef] = useState<number>(180);
+  const [captureDistM, setCaptureDistM] = useState<number>(0.5);
+  const [captureTimeS, setCaptureTimeS] = useState<number>(3);
 
-  // Command ID that got no reply within 1.0 s
-  const [timedOutId, setTimedOutId] = useState<number | null>(null);
+  const [servoPid, setServoPid] = useState<[number, number, number]>([1.2, 0.05, 0.15]);
+  const [steerPid, setSteerPid] = useState<[number, number, number]>([1.5, 0.0, 0.2]);
+  const [speedPid, setSpeedPid] = useState<[number, number, number]>([1.0, 0.1, 0.05]);
 
-  // Servo override state
-  const [servoEn, setServoEn] = useState(false);
-  const [servoDeg, setServoDeg] = useState(0);
+  const [servoOverrideEn, setServoOverrideEn] = useState<boolean>(false);
+  const [servoOverrideDeg, setServoOverrideDeg] = useState<number>(0);
 
-  // PID state (starting values from the docs)
-  const [servoPid, setServoPid] = useState<Pid>([1.2, 0.0, 0.1]);
-  const [steerPid, setSteerPid] = useState<Pid>([3.2, 0.0, 0.2]);
-  const [speedPid, setSpeedPid] = useState<Pid>([1.5, 0.1, 0.05]);
-  const [vmax, setVmax] = useState(1.5);
-  const [wRef, setWRef] = useState(396);
-  const [captureDist, setCaptureDist] = useState(0.4);
-  const [captureTime, setCaptureTime] = useState(3);
+  const handleCaptureTimeChange = (rawValue: string) => {
+    if (rawValue === '') {
+      setCaptureTimeS(TUNING_LIMITS.capture_time_s.min);
+      return;
+    }
+    const parsed = parseInt(rawValue, 10);
+    if (!Number.isNaN(parsed)) {
+      setCaptureTimeS(parsed);
+    }
+  };
 
-  const cmdId = lastSentCmd?.cmd_id;
+  const handleSendTuning = (e: React.FormEvent) => {
+    e.preventDefault();
+    const intCaptureTime = Math.round(Number(captureTimeS));
+    setCaptureTimeS(intCaptureTime);
 
-  // Each time a new command is sent, start a 1-second "no reply" timer
-  useEffect(() => {
-    if (cmdId === undefined) return;
-    const timer = setTimeout(() => setTimedOutId(cmdId), 1000);
-    return () => clearTimeout(timer);
-  }, [cmdId]);
+    sendCommand({
+      type: 'TUNE_PARAMS',
+      vmax: Number(vmax),
+      w_ref: Number(wRef),
+      capture_dist_m: Number(captureDistM),
+      capture_time_s: intCaptureTime,
+      servo_pid: servoPid,
+      steer_pid: steerPid,
+      speed_pid: speedPid,
+    });
+  };
 
-  // Sends the command and runs the pulse animation
-  function fire(key: string, cmd: Parameters<typeof sendCommand>[0]) {
-    setFlashKey(key);
-    setTimeout(() => setFlashKey(null), 450);
-    sendCommand(cmd);
-  }
+  const handleServoOverride = (enabled: boolean, deg: number) => {
+    setServoOverrideEn(enabled);
+    setServoOverrideDeg(deg);
+    sendCommand({
+      type: 'SERVO_OVERRIDE',
+      servo_override_en: enabled,
+      servo_override_deg: Number(deg),
+    });
+  };
 
-  // Only use the ack if it belongs to the most recent command
-  const ackMatches = !!lastAck && cmdId !== undefined && lastAck.cmd_id === cmdId;
-  const confirmed = ackMatches && lastAck.ok;
-  const rejected = ackMatches && !lastAck.ok;
-  const notConfirmed = !ackMatches && cmdId !== undefined && timedOutId === cmdId;
+  const ackDisplay = formatAckStatus(lastAck);
 
-  const flash = (key: string) => (flashKey === key ? 'cc-flash' : '');
+  const ackColorMap = {
+    idle: '#94a3b8',
+    confirmed: '#34d399',
+    pending: '#fbbf24',
+    disconnected: '#f87171',
+    rejected: '#f87171',
+  } as const;
+
+  const updatePidTriplet = (
+    setter: React.Dispatch<React.SetStateAction<[number, number, number]>>,
+    idx: 0 | 1 | 2,
+    val: string
+  ) => {
+    const num = Number(val);
+    setter((prev) => {
+      const next: [number, number, number] = [...prev] as [number, number, number];
+      next[idx] = Number.isFinite(num) ? num : 0;
+      return next;
+    });
+  };
 
   return (
     <div className="panel-card">
-      <style>{styles}</style>
+      <h3>PNL-03 // Mission Commands &amp; PID Tuning</h3>
 
-      <h3 style={{ color: '#58a6ff', fontSize: 17, margin: '0 0 6px 0' }}>
-        PNL-03: Dynamic Command & PID Console
-      </h3>
-
-      {/* Mission controls */}
-      <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+      {/* Mission Action Buttons */}
+      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
         <button
-          className={`cc-btn cc-btn-send ${flash('start')}`}
-          style={{ flex: 1 }}
-          onClick={() => fire('start', { type: 'COMMAND', action: 'START_MISSION' })}
+          type="button"
+          onClick={() => sendCommand({ type: 'COMMAND', action: 'START_MISSION' })}
+          style={{
+            backgroundColor: '#065f46',
+            color: '#ecfdf5',
+            border: '1px solid #10b981',
+            borderRadius: '4px',
+            padding: '0.32rem 0.6rem',
+            fontSize: '0.73rem',
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
         >
-          ▶ Start Mission
+          START MISSION
         </button>
         <button
-          className={`cc-btn cc-btn-stop ${flash('stop')}`}
-          style={{ flex: 1 }}
-          onClick={() => fire('stop', { type: 'COMMAND', action: 'STOP' })}
+          type="button"
+          onClick={() => sendCommand({ type: 'COMMAND', action: 'STOP' })}
+          style={{
+            backgroundColor: '#7f1d1d',
+            color: '#fee2e2',
+            border: '1px solid #ef4444',
+            borderRadius: '4px',
+            padding: '0.32rem 0.6rem',
+            fontSize: '0.73rem',
+            fontWeight: 800,
+            cursor: 'pointer',
+          }}
         >
-          ■ STOP
+          STOP
         </button>
       </div>
 
-      {/* PID tuning */}
-      <div className="cc-section">
-        <h4>PID Tuning</h4>
-        <PidGroup label="Camera Servo PID" values={servoPid} onChange={setServoPid} />
-        <PidGroup label="Steering PID" values={steerPid} onChange={setSteerPid} />
-        <PidGroup label="Speed PID" values={speedPid} onChange={setSpeedPid} />
+      {/* ACK Status Banner */}
+      <div
+        data-testid="ack-status-banner"
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          padding: '0.35rem 0.55rem',
+          marginBottom: '0.65rem',
+          borderRadius: '4px',
+          backgroundColor: '#060910',
+          border: '1px solid #1e293b',
+          fontSize: '0.73rem',
+          fontFamily: 'monospace',
+        }}
+      >
+        <span style={{ color: '#64748b' }}>ACK STATUS:</span>
+        <strong style={{ color: ackColorMap[ackDisplay.tone] }}>{ackDisplay.label}</strong>
+      </div>
 
-        <label className="cc-label">
-          vmax (m/s, max 1.5)
-          <input
-            className="cc-input"
-            type="number"
-            step={0.1}
-            value={vmax}
-            onChange={(e) => setVmax(Number(e.target.value))}
-          />
-        </label>
-        <label className="cc-label">
-          w_ref (px)
-          <input
-            className="cc-input"
-            type="number"
-            value={wRef}
-            onChange={(e) => setWRef(Number(e.target.value))}
-          />
-        </label>
-        <label className="cc-label">
-          capture_dist_m
-          <input
-            className="cc-input"
-            type="number"
-            step={0.1}
-            value={captureDist}
-            onChange={(e) => setCaptureDist(Number(e.target.value))}
-          />
-        </label>
-        <label className="cc-label">
-          capture_time_s
-          <input
-            className="cc-input"
-            type="number"
-            value={captureTime}
-            onChange={(e) => setCaptureTime(Number(e.target.value))}
-          />
-        </label>
+      {/* TUNE_PARAMS Form */}
+      <form
+        onSubmit={handleSendTuning}
+        style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.7rem' }}
+      >
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.7rem', color: '#94a3b8' }}>
+            <span>Vmax (m/s) [{TUNING_LIMITS.vmax.min}–{TUNING_LIMITS.vmax.max}]</span>
+            <input
+              type="number"
+              step={TUNING_LIMITS.vmax.step}
+              min={TUNING_LIMITS.vmax.min}
+              max={TUNING_LIMITS.vmax.max}
+              value={vmax}
+              onChange={(e) => setVmax(Number(e.target.value))}
+              style={{
+                background: '#060910',
+                color: '#f1f5f9',
+                border: '1px solid #334155',
+                borderRadius: '4px',
+                padding: '0.24rem 0.4rem',
+                fontSize: '0.74rem',
+              }}
+            />
+          </label>
+
+          <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.7rem', color: '#94a3b8' }}>
+            <span>Target Width w_ref (px) [{TUNING_LIMITS.w_ref.min}–{TUNING_LIMITS.w_ref.max}]</span>
+            <input
+              type="number"
+              step={TUNING_LIMITS.w_ref.step}
+              min={TUNING_LIMITS.w_ref.min}
+              max={TUNING_LIMITS.w_ref.max}
+              value={wRef}
+              onChange={(e) => setWRef(Number(e.target.value))}
+              style={{
+                background: '#060910',
+                color: '#f1f5f9',
+                border: '1px solid #334155',
+                borderRadius: '4px',
+                padding: '0.24rem 0.4rem',
+                fontSize: '0.74rem',
+              }}
+            />
+          </label>
+
+          <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.7rem', color: '#94a3b8' }}>
+            <span>Capture Dist (m) [{TUNING_LIMITS.capture_dist_m.min}–{TUNING_LIMITS.capture_dist_m.max}]</span>
+            <input
+              type="number"
+              step={TUNING_LIMITS.capture_dist_m.step}
+              min={TUNING_LIMITS.capture_dist_m.min}
+              max={TUNING_LIMITS.capture_dist_m.max}
+              value={captureDistM}
+              onChange={(e) => setCaptureDistM(Number(e.target.value))}
+              style={{
+                background: '#060910',
+                color: '#f1f5f9',
+                border: '1px solid #334155',
+                borderRadius: '4px',
+                padding: '0.24rem 0.4rem',
+                fontSize: '0.74rem',
+              }}
+            />
+          </label>
+
+          <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.7rem', color: '#94a3b8' }}>
+            <span>Capture Time (s, int) [{TUNING_LIMITS.capture_time_s.min}–{TUNING_LIMITS.capture_time_s.max}]</span>
+            <input
+              aria-label="Capture Time (s)"
+              type="number"
+              step={1}
+              min={TUNING_LIMITS.capture_time_s.min}
+              max={TUNING_LIMITS.capture_time_s.max}
+              value={captureTimeS}
+              onChange={(e) => handleCaptureTimeChange(e.target.value)}
+              onBlur={() => setCaptureTimeS((prev) => Math.round(Number(prev) || 1))}
+              style={{
+                background: '#060910',
+                color: '#f1f5f9',
+                border: '1px solid #334155',
+                borderRadius: '4px',
+                padding: '0.24rem 0.4rem',
+                fontSize: '0.74rem',
+              }}
+            />
+          </label>
+        </div>
+
+        {/* PID Triplets */}
+        {(
+          [
+            ['Servo PID', servoPid, setServoPid],
+            ['Steer PID', steerPid, setSteerPid],
+            ['Speed PID', speedPid, setSpeedPid],
+          ] as const
+        ).map(([label, values, setter]) => (
+          <div
+            key={label}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '76px 1fr 1fr 1fr',
+              gap: '0.35rem',
+              alignItems: 'center',
+              fontSize: '0.7rem',
+              color: '#94a3b8',
+            }}
+          >
+            <span>{label}</span>
+            {([0, 1, 2] as const).map((idx) => (
+              <input
+                key={idx}
+                type="number"
+                step={TUNING_LIMITS.pid.step}
+                min={TUNING_LIMITS.pid.min}
+                max={TUNING_LIMITS.pid.max}
+                value={values[idx]}
+                onChange={(e) => updatePidTriplet(setter, idx, e.target.value)}
+                style={{
+                  width: '100%',
+                  background: '#060910',
+                  color: '#f1f5f9',
+                  border: '1px solid #334155',
+                  borderRadius: '4px',
+                  padding: '0.2rem 0.35rem',
+                  fontSize: '0.72rem',
+                }}
+              />
+            ))}
+          </div>
+        ))}
 
         <button
-          className={`cc-btn cc-btn-send ${flash('tune')}`}
-          style={{ marginTop: 12, width: '100%' }}
-          onClick={() =>
-            fire('tune', {
-              type: 'TUNE_PARAMS',
-              servo_pid: servoPid,
-              steer_pid: steerPid,
-              speed_pid: speedPid,
-              vmax,
-              w_ref: wRef,
-              capture_dist_m: captureDist,
-              capture_time_s: captureTime,
-            })
-          }
+          type="submit"
+          style={{
+            marginTop: '0.2rem',
+            backgroundColor: '#1d4ed8',
+            color: '#ffffff',
+            border: '1px solid #3b82f6',
+            borderRadius: '4px',
+            padding: '0.35rem 0.65rem',
+            fontSize: '0.74rem',
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
         >
           Send Tuning
         </button>
-      </div>
+      </form>
 
-      {/* Servo override */}
-      <div className="cc-section">
-        <h4>Servo Override</h4>
-        <label className="cc-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      {/* Servo Override */}
+      <div
+        style={{
+          padding: '0.45rem 0.55rem',
+          borderRadius: '4px',
+          backgroundColor: '#060910',
+          border: '1px solid #1e293b',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.35rem',
+        }}
+      >
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.45rem',
+            fontSize: '0.72rem',
+            color: '#cbd5e1',
+            cursor: 'pointer',
+          }}
+        >
           <input
             type="checkbox"
-            checked={servoEn}
-            onChange={(e) => setServoEn(e.target.checked)}
-            style={{ width: 16, height: 16 }}
+            checked={servoOverrideEn}
+            onChange={(e) => handleServoOverride(e.target.checked, servoOverrideDeg)}
           />
-          Enable override
+          <span>Manual Servo Override ({servoOverrideDeg}°)</span>
         </label>
         <input
           type="range"
-          min={-75}
-          max={75}
-          step={0.5}
-          value={servoDeg}
-          style={{ width: '100%', marginTop: 8, accentColor: '#1f6feb' }}
-          onChange={(e) => setServoDeg(Number(e.target.value))}
+          min={TUNING_LIMITS.servo_override_deg.min}
+          max={TUNING_LIMITS.servo_override_deg.max}
+          step={1}
+          value={servoOverrideDeg}
+          disabled={!servoOverrideEn}
+          onChange={(e) => handleServoOverride(servoOverrideEn, Number(e.target.value))}
         />
-        <div style={{ textAlign: 'center', fontSize: 15, color: '#58a6ff' }}>{servoDeg}°</div>
-        <button
-          className={`cc-btn cc-btn-send ${flash('servo')}`}
-          style={{ marginTop: 8, width: '100%' }}
-          onClick={() =>
-            fire('servo', {
-              type: 'SERVO_OVERRIDE',
-              servo_override_en: servoEn,
-              servo_override_deg: servoDeg,
-            })
-          }
-        >
-          Send Override
-        </button>
       </div>
 
-      {/* Status */}
-      <p
-        style={{
-          textAlign: 'center',
-          fontSize: 16,
-          fontWeight: 600,
-          marginTop: 14,
-          color: confirmed ? '#3fb950' : rejected || notConfirmed ? '#ff6b6b' : '#8b98b0',
-        }}
-      >
-        {confirmed
-          ? '✅ Confirmed'
-          : rejected
-          ? `❌ Rejected: ${lastAck.reason ?? 'unknown'}`
-          : notConfirmed
-          ? '⚠️ Not Confirmed (no reply in 1 s)'
-          : 'Waiting for ACK...'}
-      </p>
-
-      {/* Packet inspector */}
-      <div className="cc-section">
-        <h4>Packet Inspector</h4>
-        <pre
-          style={{
-            display: 'block',
-            width: '100%',
-            boxSizing: 'border-box',
-            minHeight: 220,
-            maxHeight: 360,
-            overflow: 'auto',
-            margin: 0,
-            padding: 12,
-            background: '#0b0f19',
-            color: '#7CFC98',
-            border: '1px solid #2a3a5a',
-            borderRadius: 6,
-            fontSize: 13,
-            textAlign: 'center',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-all',
-          }}
-        >
-          {JSON.stringify(lastSentCmd, null, 2)}
+      {lastSentCmd && (
+        <pre style={{ marginTop: '0.55rem', marginBottom: 0 }}>
+          {JSON.stringify(lastSentCmd)}
         </pre>
-      </div>
+      )}
     </div>
   );
-}
+};

@@ -65,3 +65,10 @@ export interface OperatorOutputCommand {
   servo_override_en?: boolean;
   servo_override_deg?: number;
 }
+
+export interface LinkMetricsPacket {
+  type: 'link';
+  status?: string;
+  loss_rate: number;
+  rtt_ms: number;
+}

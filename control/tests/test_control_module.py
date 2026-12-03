@@ -1,11 +1,6 @@
 """End-to-end unit coverage for the current Control module components."""
 
-import sys
 import unittest
-from pathlib import Path
-
-CONTROL_DIR = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(CONTROL_DIR))
 
 from control.camera_angle_controller import CameraAngleController
 from control.heading_controller import heading_controller
@@ -53,7 +48,6 @@ class TestControlModule(unittest.TestCase):
         self.assertAlmostEqual(controller.pan_feedback_deg, 0.5)
         self.assertTrue(controller.pan_feedback_is_estimated)
 
-    @unittest.expectedFailure   # heading_controller base speed is 5.0 m/s, limit is 1.5 m/s
     def test_heading_wheel_commands_stay_within_project_speed_limit(self):
         controller = heading_controller()
 

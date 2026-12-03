@@ -61,11 +61,22 @@ class TestObstacleAvoider(unittest.TestCase):
         strong.update_distances(left=0.5, front=2.0, right=2.0)
         self.assertAlmostEqual(strong.get_output()[0], 2.0)
 
-    @unittest.expectedFailure
     def test_front_obstacle_steers_to_more_open_side(self):
-        # document 2.5: center sensor triggered -> steer toward the side with more space; front is not used yet
+        # document 2.5: center sensor triggered -> steer toward the side with more space
         self.a.update_distances(left=1.5, front=0.3, right=3.0)
         self.assertGreater(self.a.get_steering_offset(), 0.0)    # right has more space, so turn right
+
+    def test_front_obstacle_turns_left_when_left_is_more_open(self):
+        self.a.update_distances(left=3.0, front=0.3, right=1.5)
+        self.assertLess(self.a.get_steering_offset(), 0.0)
+
+    def test_front_obstacle_with_same_sides_still_turns(self):
+        self.a.update_distances(left=2.0, front=0.3, right=2.0)
+        self.assertNotEqual(self.a.get_steering_offset(), 0.0)
+
+    def test_far_front_obstacle_changes_nothing(self):
+        self.a.update_distances(left=2.0, front=1.5, right=2.0)
+        self.assertEqual(self.a.get_steering_offset(), 0.0)
 
 
 if __name__ == "__main__":

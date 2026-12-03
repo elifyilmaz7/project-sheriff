@@ -11,7 +11,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "control"))   # heading_controller.py uses "from pid import PID"
 
 import matplotlib.pyplot as plt
 
@@ -39,12 +38,6 @@ def fake_camera(bearing_deg, pan_deg, distance_m):
     return cx, W_AT_1M / distance_m
 
 
-# Turns heading signal + speed into left/right wheel speeds with heading_controller
-def wheel_speeds(heading, v, error_deg, extra=0.0):
-    heading.control_coeff = v / 5.0    # heading_controller uses 5.0 m/s as base speed, scale it to v
-    signal = heading.controller.pid_output(error_deg, DT) + extra
-    vr, vl = heading.convert_to_heading(signal)
-    return clamp(vl, -SPEED_LIMIT, SPEED_LIMIT), clamp(vr, -SPEED_LIMIT, SPEED_LIMIT)
 
 
 # 1) Camera follows a target that moves left and right
@@ -130,7 +123,6 @@ def chase_demo():
     cam = CameraAngleController(0.5, 0.2, 0.0, integral_limit=500.0)
     speed = SpeedController()
     heading = heading_controller()
-    heading.controller.KP, heading.controller.KI, heading.controller.KD = 0.15, 0.0, 0.0   # default 1, 1, 1 swings left/right
     s = (0.0, 0.0, 0.0)
     pan = 0.0
     sx, sy, ox, oy, t, vls, vrs = [], [], [], [], [], [], []
@@ -141,7 +133,7 @@ def chase_demo():
         cx, w = fake_camera(bearing_of(s, tx, ty), pan, d)
         pan = cam.step(cx, DT, target_found=cx is not None)
         v = speed.compute(w, cx is not None, DT, heading_error=pan)
-        vl, vr = wheel_speeds(heading, v, pan)
+        vl, vr = heading.wheel_speeds(pan, DT, v)
         s = drive(s, vl, vr)
         sx.append(s[0]); sy.append(s[1]); ox.append(tx); oy.append(ty)
         t.append(time); vls.append(vl); vrs.append(vr)

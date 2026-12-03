@@ -80,4 +80,9 @@ class ObstacleAvoider:
         Pozitif değer sağa, negatif değer sola kaçışı temsil eder.
         """
         left_rep, right_rep = self.get_output()
-        return left_rep - right_rep
+        offset = left_rep - right_rep
+        # obstacle in front: turn to the side with more space (right if both are the same)
+        front_rep = self._calculate_repulsion(self.front_distance)
+        if front_rep > 0.0:
+            offset += front_rep if self.right_distance >= self.left_distance else -front_rep
+        return offset

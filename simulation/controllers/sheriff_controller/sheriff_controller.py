@@ -1,16 +1,26 @@
-# SHERIFF controller for the module demo: fake commands in, virtual sensor data out
+# SHERIFF controller for the module demo: fake commands or keyboard in, virtual sensor data out
+#
+# Keys (click the 3D view first):
+#   M            switch between the fake scenario (AUTO) and driving by hand (MANUAL)
+#   arrow keys   MANUAL: up / down = faster / slower, left / right = turn
+#   J / L / K    MANUAL: camera left / right / center
+#   SPACE        MANUAL: stop
+# OUTLAW is driven with W A S D (outlaw_controller.py)
 
 import json
 import math
 
-from controller import Robot
+from controller import Keyboard, Robot
 
 WHEEL_RADIUS = 0.35      # m, from the world file
 PAN_LIMIT = 75.0         # deg
+SPEED_LIMIT = 1.5        # m/s
 TOF_MAX = 2000           # mm, above this the reading is sent as null
 STEP_MS = 32             # 2 x basicTimeStep (16 ms), about 30 Hz
 
 robot = Robot()
+keyboard = Keyboard()
+keyboard.enable(STEP_MS)
 
 # wheels: drive motors and encoders, left = FL, BL and right = FR, BR
 names = ["FL", "BL", "FR", "BR"]
@@ -50,6 +60,35 @@ def get_commands(t):
     return 1.0, 1.0, 30.0               # faster, camera turned 30 deg
 
 
+# Hand driving: keys change speed, turn and camera angle
+class Manual:
+    def __init__(self):
+        self.speed = 0.0
+        self.pan = 0.0
+
+    def commands(self, keys):
+        if Keyboard.UP in keys:
+            self.speed = min(self.speed + 0.02, SPEED_LIMIT)
+        if Keyboard.DOWN in keys:
+            self.speed = max(self.speed - 0.02, -SPEED_LIMIT)
+        if ord(" ") in keys:
+            self.speed = 0.0
+        if ord("J") in keys:
+            self.pan = max(self.pan - 2.0, -PAN_LIMIT)
+        if ord("L") in keys:
+            self.pan = min(self.pan + 2.0, PAN_LIMIT)
+        if ord("K") in keys:
+            self.pan = 0.0
+        turn = 0.0
+        if Keyboard.LEFT in keys:
+            turn = -0.4
+        if Keyboard.RIGHT in keys:
+            turn = 0.4
+        vl = max(-SPEED_LIMIT, min(SPEED_LIMIT, self.speed + turn))
+        vr = max(-SPEED_LIMIT, min(SPEED_LIMIT, self.speed - turn))
+        return vl, vr, self.pan
+
+
 def read_tof(sensor):
     value = sensor.getValue()
     if value >= TOF_MAX:
@@ -60,13 +99,26 @@ def read_tof(sensor):
 log = open("sim_telemetry.jsonl", "w", encoding="utf-8")
 prev_pos = {n: None for n in names}
 seq = 0
+manual = Manual()
+mode = "AUTO"
+print("SHERIFF: AUTO (fake scenario). Click the 3D view, M = drive by hand, arrows / J L K / SPACE in MANUAL")
 
 while robot.step(STEP_MS) != -1:
     t = robot.getTime()
     dt = STEP_MS / 1000.0
 
+    keys = set()
+    k = keyboard.getKey()
+    while k != -1:
+        keys.add(k)
+        k = keyboard.getKey()
+    if ord("M") in keys:
+        mode = "MANUAL" if mode == "AUTO" else "AUTO"
+        manual = Manual()
+        print(f"SHERIFF: {mode}")
+
     # inputs: wheel speeds (m/s) and pan angle (deg)
-    vl_ref, vr_ref, pan_ref = get_commands(t)
+    vl_ref, vr_ref, pan_ref = manual.commands(keys) if mode == "MANUAL" else get_commands(t)
     pan_ref = max(-PAN_LIMIT, min(PAN_LIMIT, pan_ref))
     for n in ("FL", "BL"):
         motors[n].setVelocity(vl_ref / WHEEL_RADIUS)
@@ -95,7 +147,7 @@ while robot.step(STEP_MS) != -1:
         "type": "telemetry", "source": "sim", "seq": seq, "t": round(t, 3), "phase": "PATROL",
         "visible": False, "det_source": None, "err_x": None, "ex_norm": None, "w": None, "conf": None,
         "target_dist_m": None, "pan_deg": round(pan_deg, 2), "heading_err_deg": None, "target_heading_deg": None,
-        "vl_ref": vl_ref, "vr_ref": vr_ref, "vl": round(vl, 3), "vr": round(vr, 3),
+        "vl_ref": round(vl_ref, 3), "vr_ref": round(vr_ref, 3), "vl": round(vl, 3), "vr": round(vr, 3),
         "motors_m4": [round(speeds[n], 3) for n in names],
         "tof": tof, "battery_v": 12.6, "wd": 0, "capture_count_s": 0,  # no battery in the simulation
     }
@@ -104,7 +156,7 @@ while robot.step(STEP_MS) != -1:
 
     # print about once per second
     if seq % 30 == 0:
-        print(f"t={t:5.1f}s | cmd vl={vl_ref:.2f} vr={vr_ref:.2f} pan={pan_ref:6.1f} | "
+        print(f"t={t:5.1f}s {mode:6} | cmd vl={vl_ref:.2f} vr={vr_ref:.2f} pan={pan_ref:6.1f} | "
               f"measured vl={vl:.2f} vr={vr:.2f} pan={pan_deg:6.1f} | tof={tof} | image={camera.getWidth()}x{camera.getHeight()}")
 
 log.close()

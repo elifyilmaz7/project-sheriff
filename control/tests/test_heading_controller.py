@@ -1,11 +1,7 @@
 # Unit tests for control/heading_controller.py
 
 import math
-import sys
 import unittest
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # heading_controller.py uses "from pid import PID"
 
 from control.heading_controller import heading_controller
 
@@ -51,15 +47,31 @@ class TestHeadingController(unittest.TestCase):
                 h = heading_controller()
                 self.assertTrue(math.isfinite(h.heading_state(error, 0.1)))
 
+    def test_speed_from_speed_controller_is_the_base(self):
+        right, left = self.h.convert_to_heading(0.0, speed=0.8)
+        self.assertAlmostEqual(right, 0.8)
+        self.assertAlmostEqual(left, 0.8)
+
+    def test_can_turn_in_place_at_zero_speed(self):
+        right, left = self.h.convert_to_heading(1.0, speed=0.0)
+        self.assertAlmostEqual(left, 0.5)
+        self.assertAlmostEqual(right, -0.5)
+
+    def test_wheel_speeds_gives_left_then_right(self):
+        left, right = self.h.wheel_speeds(10.0, 0.1, 1.0)
+        self.assertGreater(left, right)
+
+    def test_gains_can_be_given(self):
+        h = heading_controller(KP=2.0, KI=0.0, KD=0.0)
+        self.assertEqual(h.controller.KP, 2.0)
+
     def test_reset_clears_pid(self):
         self.h.heading_state(5.0, 0.1)
         self.h.reset()
         self.assertEqual(self.h.controller.integral, 0.0)
         self.assertIsNone(self.h.controller.previous_error)
 
-    @unittest.expectedFailure
     def test_wheel_speeds_stay_within_1_5_m_s(self):
-        # base speed is 5.0 m/s and the signal is not clamped; SPEED_LIMIT is 1.5 m/s
         for signal in (-100.0, -1.0, 0.0, 1.0, 100.0):
             right, left = self.h.convert_to_heading(signal)
             self.assertLessEqual(abs(right), 1.5)

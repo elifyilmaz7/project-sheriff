@@ -11,7 +11,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "control"))   # heading_controller.py uses "from pid import PID"
 
 from control.camera_angle_controller import CameraAngleController
 from control.heading_controller import heading_controller
@@ -41,7 +40,6 @@ Everything together in a small fake world:
 Settings:
   vmax <m/s>                     max speed (what TUNE_PARAMS from the UI changes), e.g. vmax 1.0
   gains <speed|camera|heading> <kp> <ki> <kd>   e.g. gains camera 0.5 0.2 0
-                                 (heading starts at 0.15 0 0; the class default is 1 1 1)
   show                           current settings
   reset                          start all controllers again
   help | quit
@@ -60,15 +58,14 @@ def number(text):
 class Console:
     def __init__(self):
         self.vmax = SPEED_LIMIT
-        self.gains = {"speed": (0.00375, 0.0, 0.0), "camera": (0.5, 0.2, 0.0), "heading": (0.15, 0.0, 0.0)}   # class default 1, 1, 1 swings left/right
+        self.gains = {"speed": (0.00375, 0.0, 0.0), "camera": (0.5, 0.2, 0.0), "heading": (0.03, 0.0, 0.0)}
         self.reset()
 
     def reset(self):
         self.speed = SpeedController(KP=self.gains["speed"][0], KI=self.gains["speed"][1], KD=self.gains["speed"][2],
                                      v_max=self.vmax)
         self.camera = CameraAngleController(*self.gains["camera"], integral_limit=500.0)
-        self.heading = heading_controller()
-        self.heading.controller.KP, self.heading.controller.KI, self.heading.controller.KD = self.gains["heading"]
+        self.heading = heading_controller(*self.gains["heading"])
         self.avoider = ObstacleAvoider()
 
     def do_speed(self, args):
@@ -107,14 +104,11 @@ class Console:
 
     def do_heading(self, args):
         error = number(args[0])
-        self.heading.control_coeff = 1.0                  # chase changes it, the class default is 1.0
         signal = self.heading.controller.pid_output(error, DT)
         right, left = self.heading.convert_to_heading(signal)
         print(f"  error {error:+.1f} deg -> PID signal {signal:+.2f}")
         print(f"  -> left wheel {left:+.2f} m/s, right wheel {right:+.2f} m/s"
               f"  ({'turns right' if left > right else 'turns left' if left < right else 'straight'})")
-        if max(abs(left), abs(right)) > SPEED_LIMIT:
-            print(f"  note: above the {SPEED_LIMIT} m/s limit, heading_controller does not clamp its output yet")
 
     def do_obstacle(self, args):
         left, front, right = (number(a) for a in args[:3])
@@ -144,9 +138,7 @@ class Console:
             seen = 0 <= cx <= 640
             pan = self.camera.step(cx if seen else None, DT, target_found=seen)
             v = self.speed.compute(W_AT_1M / dist if seen else None, seen, DT, heading_error=pan)
-            self.heading.control_coeff = v / 5.0          # heading_controller uses 5 m/s as base, scale it to v
-            right, left = self.heading.convert_to_heading(self.heading.controller.pid_output(pan, DT))
-            left, right = (max(-SPEED_LIMIT, min(SPEED_LIMIT, s)) for s in (left, right))
+            left, right = self.heading.wheel_speeds(pan, DT, v)
             yaw += (right - left) / TRACK * DT
             x += (left + right) / 2 * math.cos(yaw) * DT
             y += (left + right) / 2 * math.sin(yaw) * DT

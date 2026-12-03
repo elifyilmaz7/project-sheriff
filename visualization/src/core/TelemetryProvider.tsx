@@ -39,6 +39,7 @@ const TelemetryContext = createContext<TelemetryContextValue | undefined>(undefi
 const MAX_HISTORY = 300; // 10 seconds @ 30 Hz
 const MAX_EVENTS = 200;
 const WATCHDOG_TIMEOUT_MS = 3000;
+const CAMERA_HALF_FOV_DEG = 30; // 60 deg horizontal FOV (Section 3.2.2)
 
 const PHASE_SEQUENCE: MissionPhase[] = [
   'PATROL',
@@ -111,6 +112,7 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const wsRef = useRef<WebSocket | null>(null);
   const dropUntilRef = useRef<number>(0);
   const manualServoRef = useRef<{ enabled: boolean; deg: number }>({ enabled: false, deg: 0 });
+  const currentPanRef = useRef<number>(0);
 
   const pushTelemetry = useCallback((pkt: TelemetryInputPacket) => {
     lastPacketTimeRef.current = Date.now();
@@ -159,7 +161,7 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return () => window.clearInterval(wdTimer);
   }, [mode, isDroppingLink]);
 
-  // 30 Hz Mock Engine
+  // 30 Hz Kinematically Consistent Mock Engine
   useEffect(() => {
     if (mode !== 'MOCK') return;
 
@@ -168,13 +170,12 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     const interval = window.setInterval(() => {
       if (Date.now() < dropUntilRef.current) {
-        return; // Simulate packet blackout for UI-T4 testing
+        return;
       }
 
       const seq = ++seqRef.current;
       const t = Number(((Date.now() - startTimeRef.current) / 1000).toFixed(3));
 
-      // Change phase every ~3 seconds (90 ticks @ 30 Hz)
       const phaseIdx = Math.floor(seq / 90) % PHASE_SEQUENCE.length;
       const phase = PHASE_SEQUENCE[phaseIdx];
 
@@ -190,38 +191,70 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
 
-      const isLost = phase === 'LOST';
-      const panDeg = manualServoRef.current.enabled
-        ? manualServoRef.current.deg
-        : Number((Math.sin(t * 1.4) * 38).toFixed(2));
+      // 1. Independent OUTLAW world azimuth relative to SHERIFF chassis (-42 to +42 deg)
+      const outlawAzimuthDeg = Math.sin(t * 0.52) * 30 + Math.cos(t * 0.21) * 12;
 
+      // 2. 1D Camera Pan Servo behavior:
+      // - Manual SERVO_OVERRIDE locks pan_deg directly
+      // - PATROL / LOST sweeps search pattern
+      // - Active tracking phases smoothly converge pan_deg toward outlawAzimuthDeg
+      let desiredPan = 0;
+      if (manualServoRef.current.enabled) {
+        desiredPan = manualServoRef.current.deg;
+      } else if (phase === 'PATROL' || phase === 'LOST') {
+        desiredPan = Math.sin(t * 1.15) * 42;
+      } else {
+        desiredPan = outlawAzimuthDeg;
+      }
+
+      const trackingGain = manualServoRef.current.enabled ? 0.35 : 0.14;
+      currentPanRef.current =
+        currentPanRef.current + (desiredPan - currentPanRef.current) * trackingGain;
+      const panDeg = Number(Math.max(-75, Math.min(75, currentPanRef.current)).toFixed(2));
+
+      // 3. Relative optical angle error between target and camera centerline
+      const opticalErrDeg = outlawAzimuthDeg - panDeg;
+      const outOfCameraFov = Math.abs(opticalErrDeg) > CAMERA_HALF_FOV_DEG;
+      const isTargetLost = phase === 'LOST' || phase === 'PATROL' || outOfCameraFov;
+
+      const halfFovRad = (CAMERA_HALF_FOV_DEG * Math.PI) / 180;
+      const errRad = (opticalErrDeg * Math.PI) / 180;
+      const exNorm = isTargetLost
+        ? null
+        : Number(Math.max(-1, Math.min(1, Math.tan(errRad) / Math.tan(halfFovRad))).toFixed(3));
+      const errX = exNorm !== null ? Number((exNorm * 320).toFixed(1)) : null;
+
+      // 4. Chassis steering & wheel velocities
       const baseSpeed =
         phase === 'PATROL'
-          ? 0.45
+          ? 0.42
           : phase === 'PURSUIT'
           ? 0.95
           : phase === 'APPROACH'
           ? 0.55
           : phase === 'ALIGN'
-          ? 0.2
+          ? 0.22
           : phase === 'DOCUMENT' || phase === 'NOTIFY'
           ? 0.0
-          : 0.35;
+          : 0.38;
 
-      const steerDiff = isLost ? 0.12 : Number((Math.sin(t * 1.4) * 0.18).toFixed(3));
-      const vlRef = Number((baseSpeed - steerDiff).toFixed(3));
-      const vrRef = Number((baseSpeed + steerDiff).toFixed(3));
-      const vl = Number((vlRef + Math.cos(t * 9) * 0.015).toFixed(3));
-      const vr = Number((vrRef + Math.sin(t * 9) * 0.015).toFixed(3));
+      const headingErrDeg = Number((panDeg * 0.85).toFixed(2));
+      const steerDiff = Number(
+        Math.max(-0.28, Math.min(0.28, (headingErrDeg / 75) * 0.28)).toFixed(3)
+      );
+      const vlRef = Number((baseSpeed + steerDiff).toFixed(3));
+      const vrRef = Number((baseSpeed - steerDiff).toFixed(3));
+      const vl = Number((vlRef + Math.cos(t * 9) * 0.012).toFixed(3));
+      const vr = Number((vrRef + Math.sin(t * 9) * 0.012).toFixed(3));
 
-      const dist = isLost
+      const dist = isTargetLost
         ? null
-        : phase === 'APPROACH' || phase === 'ALIGN' || phase === 'DOCUMENT'
-        ? Number((1.15 + Math.sin(t * 2) * 0.08).toFixed(2))
-        : Number((2.6 + Math.cos(t * 0.7) * 0.9).toFixed(2));
+        : phase === 'APPROACH' || phase === 'ALIGN' || phase === 'DOCUMENT' || phase === 'NOTIFY'
+        ? Number((0.42 + Math.sin(t * 1.5) * 0.06).toFixed(2))
+        : Number((1.85 + Math.cos(t * 0.45) * 0.65).toFixed(2));
 
-      const errX = isLost ? null : Number((Math.sin(t * 1.4) * 95).toFixed(1));
-      const exNorm = errX !== null ? Number((errX / 320).toFixed(3)) : null;
+      const apparentW =
+        dist !== null ? Number(Math.max(48, Math.min(390, 185 / dist)).toFixed(1)) : null;
 
       const pkt: TelemetryInputPacket = {
         type: 'telemetry',
@@ -229,35 +262,35 @@ export const TelemetryProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         seq,
         t,
         phase,
-        visible: !isLost,
-        det_source: isLost ? null : phase === 'ACQUIRE' ? 'KALMAN' : 'YOLO',
+        visible: !isTargetLost,
+        det_source: isTargetLost ? null : phase === 'ACQUIRE' ? 'KALMAN' : 'YOLO',
         err_x: errX,
         ex_norm: exNorm,
-        w: isLost ? null : Number((145 + Math.sin(t * 0.8) * 35).toFixed(1)),
-        conf: isLost ? null : Number((0.86 + Math.cos(t * 1.2) * 0.09).toFixed(2)),
+        w: apparentW,
+        conf: isTargetLost ? null : Number((0.88 + Math.cos(t * 1.2) * 0.08).toFixed(2)),
         target_dist_m: dist,
         pan_deg: panDeg,
-        heading_err_deg: Number((Math.sin(t * 1.4) * 14).toFixed(2)),
-        target_heading_deg: isLost ? null : Number(((t * 12) % 360).toFixed(1)),
+        heading_err_deg: headingErrDeg,
+        target_heading_deg: isTargetLost ? null : Number((outlawAzimuthDeg * 1.1).toFixed(1)),
         vl_ref: vlRef,
         vr_ref: vrRef,
         vl,
         vr,
         motors_m4: [
           vl,
+          Number((vl * 0.99).toFixed(3)),
           vr,
-          Number((vl * 0.98).toFixed(3)),
-          Number((vr * 1.02).toFixed(3)),
+          Number((vr * 1.01).toFixed(3)),
         ],
         tof: [
-          dist !== null ? Number(Math.max(0.25, dist - 0.1).toFixed(2)) : 1.85,
-          phase === 'PATROL' ? null : Number((1.4 + Math.sin(t) * 0.3).toFixed(2)),
-          Number((1.55 + Math.cos(t) * 0.25).toFixed(2)),
+          dist !== null ? Math.round(Math.max(250, (dist - 0.12) * 1000)) : 1850,
+          phase === 'PATROL' ? null : Math.round(1450 + Math.sin(t * 0.8) * 280),
+          Math.round(1600 + Math.cos(t * 0.7) * 240),
         ],
         battery_v: Number(Math.max(11.1, 12.4 - (t % 600) * 0.0015).toFixed(2)),
-        wd: 1,
+        wd: 0,
         capture_count_s:
-          phase === 'DOCUMENT' ? Number(((seq % 90) / 30).toFixed(2)) : phase === 'NOTIFY' ? 3.0 : 0,
+          phase === 'DOCUMENT' ? Math.min(3, Math.floor((seq % 90) / 30) + 1) : phase === 'NOTIFY' ? 3 : 0,
       };
 
       pushTelemetry(pkt);

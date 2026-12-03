@@ -30,3 +30,4 @@ coverage/
 # Visualization (MOD-UI)
 visualization/node_modules/
 visualization/dist/
+visualization/src-tauri/target/

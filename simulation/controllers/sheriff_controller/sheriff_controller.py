@@ -128,7 +128,7 @@ while robot.step(STEP_MS) != -1:
         motors[n].setVelocity(vl_ref * SCALE / WHEEL_RADIUS)
     for n in ("FR", "BR"):
         motors[n].setVelocity(vr_ref * SCALE / WHEEL_RADIUS)
-    pan_motor.setPosition(math.radians(pan_ref))
+    pan_motor.setPosition(-math.radians(pan_ref))  # project: + = right, Webots: + = left (z up)
 
     # outputs: encoder speeds from the change in wheel angle
     speeds = {}
@@ -142,7 +142,7 @@ while robot.step(STEP_MS) != -1:
     vl = (speeds["FL"] + speeds["BL"]) / 2
     vr = (speeds["FR"] + speeds["BR"]) / 2
 
-    pan_deg = math.degrees(pan_sensor.getValue())
+    pan_deg = -math.degrees(pan_sensor.getValue())
     tof = [read_tof(s) for s in tofs]
     image = camera.getImage()  # 640x480 frame, this goes to Image Processing later
 

@@ -1,0 +1,8 @@
+# calib_data.yaml içeriği
+path: emine_data_set # Ana klasör
+train: images        # Kalibrasyon için bu klasör kullanılacak
+val: images          # Hata vermemesi için aynı klasörü gösterebilirsiniz
+
+# Sınıf sayınız ve isimleriniz (OUTLAW veya hedef aracınızın adı)
+nc: 1
+names: ['OUTLAW']

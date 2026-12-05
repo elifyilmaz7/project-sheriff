@@ -1,0 +1,44 @@
+#pragma once
+
+#include "core/TelemetryStore.hpp"
+#include "net/WsTelemetryClient.hpp"
+#include "imgui.h"
+
+namespace sheriff::ui {
+
+enum class LayoutPreset {
+  Balanced,
+  PlotsFocus
+};
+
+class DashboardLayout {
+ public:
+  DashboardLayout(core::TelemetryStore& store, net::WsTelemetryClient& ws_client);
+  void Render();
+
+ private:
+  void BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, LayoutPreset preset);
+  void RenderTopControlBar(const core::TelemetrySnapshot& snap);
+  void RenderBottomStatusBar(const core::TelemetrySnapshot& snap);
+
+  void RenderTwinPanel(const core::TelemetrySnapshot& snap);
+  void RenderChartsPanel(const core::TelemetrySnapshot& snap);
+  void RenderConsolePanel(const core::TelemetrySnapshot& snap);
+  void RenderTimelinePanel();
+
+  core::TelemetryStore& store_;
+  net::WsTelemetryClient& ws_client_;
+
+  bool visible_twin_     = true;
+  bool visible_charts_   = true;
+  bool visible_console_  = true;
+  bool visible_timeline_ = true;
+
+  bool needs_layout_rebuild_ = true;
+  LayoutPreset active_preset_ = LayoutPreset::Balanced;
+
+  char ws_url_[128] = "ws://localhost:8000/ws/ui";
+  char ws_key_[64]  = "";
+};
+
+}  // namespace sheriff::ui

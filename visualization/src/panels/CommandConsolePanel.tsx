@@ -58,7 +58,7 @@ export const CommandConsolePanel: React.FC = () => {
   const ackDisplay = formatAckStatus(lastAck);
 
   const ackColorMap = {
-    idle: '#94a3b8',
+    idle: '#9ca3af',
     confirmed: '#34d399',
     pending: '#fbbf24',
     disconnected: '#f87171',
@@ -80,133 +80,83 @@ export const CommandConsolePanel: React.FC = () => {
 
   return (
     <div className="panel-card">
-      <h3>PNL-03 // Mission Commands &amp; PID Tuning</h3>
+      <p className="panel-subhint">
+        Mission execution commands, controller gains (Kp, Ki, Kd), and manual gimbal override.
+      </p>
 
       {/* Mission Action Buttons */}
-      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
+      <div className="cmd-action-row">
         <button
           type="button"
+          className="cmd-btn-start"
           onClick={() => sendCommand({ type: 'COMMAND', action: 'START_MISSION' })}
-          style={{
-            backgroundColor: '#065f46',
-            color: '#ecfdf5',
-            border: '1px solid #10b981',
-            borderRadius: '4px',
-            padding: '0.32rem 0.6rem',
-            fontSize: '0.73rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
         >
           START MISSION
         </button>
         <button
           type="button"
+          className="cmd-btn-stop"
           onClick={() => sendCommand({ type: 'COMMAND', action: 'STOP' })}
-          style={{
-            backgroundColor: '#7f1d1d',
-            color: '#fee2e2',
-            border: '1px solid #ef4444',
-            borderRadius: '4px',
-            padding: '0.32rem 0.6rem',
-            fontSize: '0.73rem',
-            fontWeight: 800,
-            cursor: 'pointer',
-          }}
         >
           STOP
         </button>
       </div>
 
       {/* ACK Status Banner */}
-      <div
-        data-testid="ack-status-banner"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          padding: '0.35rem 0.55rem',
-          marginBottom: '0.65rem',
-          borderRadius: '4px',
-          backgroundColor: '#060910',
-          border: '1px solid #1e293b',
-          fontSize: '0.73rem',
-          fontFamily: 'monospace',
-        }}
-      >
-        <span style={{ color: '#64748b' }}>ACK STATUS:</span>
+      <div className="cmd-ack-bar" data-testid="ack-status-banner">
+        <span style={{ color: '#9ca3af' }}>COMMAND ACK:</span>
         <strong style={{ color: ackColorMap[ackDisplay.tone] }}>{ackDisplay.label}</strong>
       </div>
 
       {/* TUNE_PARAMS Form */}
       <form
         onSubmit={handleSendTuning}
-        style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.7rem' }}
+        style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.65rem' }}
       >
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
-          <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.7rem', color: '#94a3b8' }}>
+        <div className="cmd-grid-2">
+          <label className="cmd-field">
             <span>Vmax (m/s) [{TUNING_LIMITS.vmax.min}–{TUNING_LIMITS.vmax.max}]</span>
             <input
+              className="cmd-input"
               type="number"
               step={TUNING_LIMITS.vmax.step}
               min={TUNING_LIMITS.vmax.min}
               max={TUNING_LIMITS.vmax.max}
               value={vmax}
               onChange={(e) => setVmax(Number(e.target.value))}
-              style={{
-                background: '#060910',
-                color: '#f1f5f9',
-                border: '1px solid #334155',
-                borderRadius: '4px',
-                padding: '0.24rem 0.4rem',
-                fontSize: '0.74rem',
-              }}
             />
           </label>
 
-          <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.7rem', color: '#94a3b8' }}>
+          <label className="cmd-field">
             <span>Target Width w_ref (px) [{TUNING_LIMITS.w_ref.min}–{TUNING_LIMITS.w_ref.max}]</span>
             <input
+              className="cmd-input"
               type="number"
               step={TUNING_LIMITS.w_ref.step}
               min={TUNING_LIMITS.w_ref.min}
               max={TUNING_LIMITS.w_ref.max}
               value={wRef}
               onChange={(e) => setWRef(Number(e.target.value))}
-              style={{
-                background: '#060910',
-                color: '#f1f5f9',
-                border: '1px solid #334155',
-                borderRadius: '4px',
-                padding: '0.24rem 0.4rem',
-                fontSize: '0.74rem',
-              }}
             />
           </label>
 
-          <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.7rem', color: '#94a3b8' }}>
+          <label className="cmd-field">
             <span>Capture Dist (m) [{TUNING_LIMITS.capture_dist_m.min}–{TUNING_LIMITS.capture_dist_m.max}]</span>
             <input
+              className="cmd-input"
               type="number"
               step={TUNING_LIMITS.capture_dist_m.step}
               min={TUNING_LIMITS.capture_dist_m.min}
               max={TUNING_LIMITS.capture_dist_m.max}
               value={captureDistM}
               onChange={(e) => setCaptureDistM(Number(e.target.value))}
-              style={{
-                background: '#060910',
-                color: '#f1f5f9',
-                border: '1px solid #334155',
-                borderRadius: '4px',
-                padding: '0.24rem 0.4rem',
-                fontSize: '0.74rem',
-              }}
             />
           </label>
 
-          <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.7rem', color: '#94a3b8' }}>
+          <label className="cmd-field">
             <span>Capture Time (s, int) [{TUNING_LIMITS.capture_time_s.min}–{TUNING_LIMITS.capture_time_s.max}]</span>
             <input
+              className="cmd-input"
               aria-label="Capture Time (s)"
               type="number"
               step={1}
@@ -215,19 +165,10 @@ export const CommandConsolePanel: React.FC = () => {
               value={captureTimeS}
               onChange={(e) => handleCaptureTimeChange(e.target.value)}
               onBlur={() => setCaptureTimeS((prev) => Math.round(Number(prev) || 1))}
-              style={{
-                background: '#060910',
-                color: '#f1f5f9',
-                border: '1px solid #334155',
-                borderRadius: '4px',
-                padding: '0.24rem 0.4rem',
-                fontSize: '0.74rem',
-              }}
             />
           </label>
         </div>
 
-        {/* PID Triplets */}
         {(
           [
             ['Servo PID', servoPid, setServoPid],
@@ -235,78 +176,37 @@ export const CommandConsolePanel: React.FC = () => {
             ['Speed PID', speedPid, setSpeedPid],
           ] as const
         ).map(([label, values, setter]) => (
-          <div
-            key={label}
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '76px 1fr 1fr 1fr',
-              gap: '0.35rem',
-              alignItems: 'center',
-              fontSize: '0.7rem',
-              color: '#94a3b8',
-            }}
-          >
+          <div key={label} className="cmd-pid-row">
             <span>{label}</span>
             {([0, 1, 2] as const).map((idx) => (
               <input
                 key={idx}
+                className="cmd-input"
                 type="number"
                 step={TUNING_LIMITS.pid.step}
                 min={TUNING_LIMITS.pid.min}
                 max={TUNING_LIMITS.pid.max}
                 value={values[idx]}
                 onChange={(e) => updatePidTriplet(setter, idx, e.target.value)}
-                style={{
-                  width: '100%',
-                  background: '#060910',
-                  color: '#f1f5f9',
-                  border: '1px solid #334155',
-                  borderRadius: '4px',
-                  padding: '0.2rem 0.35rem',
-                  fontSize: '0.72rem',
-                }}
               />
             ))}
           </div>
         ))}
 
-        <button
-          type="submit"
-          style={{
-            marginTop: '0.2rem',
-            backgroundColor: '#1d4ed8',
-            color: '#ffffff',
-            border: '1px solid #3b82f6',
-            borderRadius: '4px',
-            padding: '0.35rem 0.65rem',
-            fontSize: '0.74rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
-        >
+        <button type="submit" className="cmd-submit-btn">
           Send Tuning
         </button>
       </form>
 
       {/* Servo Override */}
-      <div
-        style={{
-          padding: '0.45rem 0.55rem',
-          borderRadius: '4px',
-          backgroundColor: '#060910',
-          border: '1px solid #1e293b',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.35rem',
-        }}
-      >
+      <div className="cmd-override-box">
         <label
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: '0.45rem',
             fontSize: '0.72rem',
-            color: '#cbd5e1',
+            color: '#e5e7eb',
             cursor: 'pointer',
           }}
         >
@@ -329,9 +229,7 @@ export const CommandConsolePanel: React.FC = () => {
       </div>
 
       {lastSentCmd && (
-        <pre style={{ marginTop: '0.55rem', marginBottom: 0 }}>
-          {JSON.stringify(lastSentCmd)}
-        </pre>
+        <pre className="cmd-json-preview">{JSON.stringify(lastSentCmd)}</pre>
       )}
     </div>
   );

@@ -54,7 +54,7 @@ void DashboardLayout::BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, La
   ImGuiID dock_right = 0;
   ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, left_ratio, &dock_left, &dock_right);
 
-  const float right_top_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.64f : 0.56f;
+  const float right_top_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.66f : 0.58f;
   ImGuiID dock_right_top = 0;
   ImGuiID dock_right_bottom = 0;
   ImGui::DockBuilderSplitNode(dock_right, ImGuiDir_Up, right_top_ratio, &dock_right_top, &dock_right_bottom);
@@ -112,7 +112,7 @@ void DashboardLayout::Render() {
   ImGui::End();
 
   if (visible_twin_)     RenderTwinPanel(snap);
-  if (visible_charts_)   RenderChartsPanel(snap);
+  if (visible_charts_)   RenderChartsPanel();
   if (visible_console_)  RenderConsolePanel(snap);
   if (visible_timeline_) RenderTimelinePanel();
 }
@@ -270,10 +270,16 @@ void DashboardLayout::RenderTwinPanel(const core::TelemetrySnapshot& snap) {
   DrawPanelHeaderBanner(PanelRole::Spatial, "3D Kinematic & Sensor View", "POSE · FOV · TOF");
   if (snap.latest) {
     const auto& p = *snap.latest;
+    char dist_buf[32];
+    if (p.target_dist_m) {
+      std::snprintf(dist_buf, sizeof(dist_buf), "%.2f m", *p.target_dist_m);
+    } else {
+      std::snprintf(dist_buf, sizeof(dist_buf), "-- m");
+    }
     ImGui::Text("Lock State: %s   |   Pan: %.1f deg   |   Dist: %s",
                 p.lock_state.c_str(),
                 p.pan_deg,
-                p.target_dist_m ? std::to_string(*p.target_dist_m).substr(0, 4).c_str() : "--");
+                dist_buf);
     ImGui::Text("ToF [L/C/R]: %d / %d / %d mm   |   Motors: [%.2f, %.2f, %.2f, %.2f]",
                 p.tof_mm[0], p.tof_mm[1], p.tof_mm[2],
                 p.motors_m4[0], p.motors_m4[1], p.motors_m4[2], p.motors_m4[3]);
@@ -281,24 +287,14 @@ void DashboardLayout::RenderTwinPanel(const core::TelemetrySnapshot& snap) {
   ImGui::Spacing();
   ImGui::TextColored(
       Palette::kTextSecondary,
-      "Phase 2 Telemetry Active — OpenGL 3D .glb renderer will attach here in Phase 5.");
+      "Phase 3 Telemetry Plots Active — OpenGL 3D .glb renderer will attach here in Phase 5.");
   ImGui::End();
 }
 
-void DashboardLayout::RenderChartsPanel(const core::TelemetrySnapshot& snap) {
+void DashboardLayout::RenderChartsPanel() {
   ImGui::Begin(kWinCharts, &visible_charts_);
   DrawPanelHeaderBanner(PanelRole::Telemetry, "Real-Time Telemetry Plots", "X/Y AXIS SIGNALS");
-  const auto history = store_.GetHistoryCopy();
-  ImGui::Text("RingBuffer Samples: %zu / 900", history.size());
-  if (snap.latest) {
-    ImGui::Text("vl: %.2f m/s (ref %.2f)  |  vr: %.2f m/s (ref %.2f)",
-                snap.latest->vl, snap.latest->vl_ref,
-                snap.latest->vr, snap.latest->vr_ref);
-  }
-  ImGui::Spacing();
-  ImGui::TextColored(
-      Palette::kTextSecondary,
-      "Phase 3 will render the 4 synchronized ImPlot charts and CSV export buttons here.");
+  charts_panel_.Render(store_);
   ImGui::End();
 }
 

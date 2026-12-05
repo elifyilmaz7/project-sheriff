@@ -2,6 +2,7 @@
 
 #include "core/TelemetryStore.hpp"
 #include "net/WsTelemetryClient.hpp"
+#include "ui/TelemetryChartsPanel.hpp"
 #include "imgui.h"
 
 namespace sheriff::ui {
@@ -22,12 +23,13 @@ class DashboardLayout {
   void RenderBottomStatusBar(const core::TelemetrySnapshot& snap);
 
   void RenderTwinPanel(const core::TelemetrySnapshot& snap);
-  void RenderChartsPanel(const core::TelemetrySnapshot& snap);
+  void RenderChartsPanel();
   void RenderConsolePanel(const core::TelemetrySnapshot& snap);
   void RenderTimelinePanel();
 
   core::TelemetryStore& store_;
   net::WsTelemetryClient& ws_client_;
+  TelemetryChartsPanel charts_panel_;
 
   bool visible_twin_     = true;
   bool visible_charts_   = true;

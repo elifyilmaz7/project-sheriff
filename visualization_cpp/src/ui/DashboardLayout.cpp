@@ -54,7 +54,7 @@ void DashboardLayout::BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, La
   ImGuiID dock_right = 0;
   ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, left_ratio, &dock_left, &dock_right);
 
-  const float right_top_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.66f : 0.58f;
+  const float right_top_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.66f : 0.56f;
   ImGuiID dock_right_top = 0;
   ImGuiID dock_right_bottom = 0;
   ImGui::DockBuilderSplitNode(dock_right, ImGuiDir_Up, right_top_ratio, &dock_right_top, &dock_right_bottom);
@@ -287,7 +287,7 @@ void DashboardLayout::RenderTwinPanel(const core::TelemetrySnapshot& snap) {
   ImGui::Spacing();
   ImGui::TextColored(
       Palette::kTextSecondary,
-      "Phase 3 Telemetry Plots Active — OpenGL 3D .glb renderer will attach here in Phase 5.");
+      "Phase 4 Control & FSM Active — OpenGL 3D .glb renderer will attach here in Phase 5.");
   ImGui::End();
 }
 
@@ -301,31 +301,14 @@ void DashboardLayout::RenderChartsPanel() {
 void DashboardLayout::RenderConsolePanel(const core::TelemetrySnapshot& snap) {
   ImGui::Begin(kWinConsole, &visible_console_);
   DrawPanelHeaderBanner(PanelRole::Control, "Mission Commands & PID Tuning", "ACTUATOR & GAINS");
-
-  if (ImGui::Button("START MISSION")) {
-    store_.SendCommand(R"({"cmd":"START_MISSION"})");
-  }
-  ImGui::SameLine();
-  if (ImGui::Button("STOP MISSION")) {
-    store_.SendCommand(R"({"cmd":"STOP_MISSION"})");
-  }
-  ImGui::SameLine();
-  ImGui::TextColored(Palette::kStatusOk, "%s", snap.last_ack.c_str());
-
-  if (!snap.connection_error.empty()) {
-    ImGui::TextColored(Palette::kStatusWarn, "Link Info: %s", snap.connection_error.c_str());
-  }
+  console_panel_.Render(store_, snap);
   ImGui::End();
 }
 
 void DashboardLayout::RenderTimelinePanel() {
   ImGui::Begin(kWinTimeline, &visible_timeline_);
   DrawPanelHeaderBanner(PanelRole::Events, "FSM State & Event Log", "PHASE HISTORY");
-
-  const auto events = store_.GetEventsCopy();
-  for (const auto& ev : events) {
-    ImGui::Text("[%.2fs] %s -> %s (%s)", ev.t, ev.from_phase.c_str(), ev.to_phase.c_str(), ev.note.c_str());
-  }
+  timeline_panel_.Render(store_);
   ImGui::End();
 }
 

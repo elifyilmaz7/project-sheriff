@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(sheriff_gcs_cpp VERSION 0.3.0 LANGUAGES CXX)
+project(sheriff_gcs_cpp VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -89,6 +89,8 @@ add_executable(sheriff_gcs
   src/net/WsTelemetryClient.cpp
   src/ui/Theme.cpp
   src/ui/TelemetryChartsPanel.cpp
+  src/ui/ControlConsolePanel.cpp
+  src/ui/EventTimelinePanel.cpp
   src/ui/DashboardLayout.cpp
 )
 

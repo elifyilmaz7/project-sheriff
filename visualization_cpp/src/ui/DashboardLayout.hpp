@@ -2,6 +2,8 @@
 
 #include "core/TelemetryStore.hpp"
 #include "net/WsTelemetryClient.hpp"
+#include "ui/ControlConsolePanel.hpp"
+#include "ui/EventTimelinePanel.hpp"
 #include "ui/TelemetryChartsPanel.hpp"
 #include "imgui.h"
 
@@ -30,6 +32,8 @@ class DashboardLayout {
   core::TelemetryStore& store_;
   net::WsTelemetryClient& ws_client_;
   TelemetryChartsPanel charts_panel_;
+  ControlConsolePanel console_panel_;
+  EventTimelinePanel timeline_panel_;
 
   bool visible_twin_     = true;
   bool visible_charts_   = true;

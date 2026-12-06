@@ -24,8 +24,11 @@ def program():
         for name in ("validator_cli.exe", "validator_cli"):
             if (folder / name).is_file():
                 return folder / name
-    if shutil.which("g++") is None:
-        pytest.fail("g++ not found: install it and add it to PATH")
+    have_json = any((SERVER / d / "nlohmann" / "json.hpp").is_file() for d in (".", "third_party"))
+    if shutil.which("g++") is None or not have_json:
+        pytest.fail("validator_cli is not built. From the repository root run:\n"
+                    "  cmake -S server -B server/build\n  cmake --build server/build --config Release",
+                    pytrace=False)
     EXE.parent.mkdir(exist_ok=True)
     # .h and .cpp files are in the server folder; json.hpp may be in third_party/
     includes = ["-I", str(SERVER)]

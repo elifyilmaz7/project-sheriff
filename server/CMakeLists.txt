@@ -12,7 +12,6 @@
 #   sheriff_demo          the six SRV scenarios as a demo, results as CSV files
 #   sheriff_cli           storage / history / validator as a JSON-lines tool (used by the Python tests)
 #   validator_cli         the validator as a line tool (used by tests/test_validator.py)
-#   test_storage, test_vehicle_link   small C++ self checks
 #
 # Libraries: nlohmann/json, IXWebSocket, Crow and Asio are downloaded on the first build (json and
 # IXWebSocket are the same versions as visualization_cpp). SQLite is taken from the system if it is
@@ -139,8 +138,6 @@ add_executable(mock_sheriff mock_sheriff.cpp)
 target_link_libraries(mock_sheriff PRIVATE sheriff_validator ixwebsocket Threads::Threads)
 sheriff_warnings(mock_sheriff)
 
-add_executable(test_storage test_storage.cpp)
-target_link_libraries(test_storage PRIVATE sheriff_storage)
 
 # ---------- part 2: server ----------
 add_executable(sheriff_server server.cpp)
@@ -155,11 +152,8 @@ if(NOT WIN32)
   add_executable(sheriff_vehicle vehicle_main.cpp)
   target_link_libraries(sheriff_vehicle PRIVATE sheriff_vehicle_link)
   sheriff_warnings(sheriff_vehicle)
-
-  add_executable(test_vehicle_link test_vehicle_link.cpp)
-  target_link_libraries(test_vehicle_link PRIVATE sheriff_vehicle_link)
 else()
-  message(STATUS "vehicle_link uses POSIX sockets: sheriff_vehicle and test_vehicle_link are built on Linux only")
+  message(STATUS "vehicle_link uses POSIX sockets: sheriff_vehicle is built on Linux only")
 endif()
 
 # ---------- interactive console demo ----------

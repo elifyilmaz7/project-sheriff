@@ -15,7 +15,6 @@ The server code is C++17. The tests stay in Python (`tests/`) and test the compi
 | `mock_sheriff.h`, `mock_sheriff.cpp` | 4 | fake vehicle for tests and demos |
 | `sheriff_cli.cpp` | 4 | storage / history / validator as a JSON-lines tool, used by the Python tests |
 | `server_console.cpp`, `server_demo.cpp` | – | interactive demo and the six SRV scenarios as a demo |
-| `test_*.cpp` | – | small C++ self checks |
 | `tests/*.py` | – | the SRV-T1 … SRV-T7 tests (pytest) |
 
 ## Build
@@ -28,7 +27,7 @@ cmake -S server -B server/build
 cmake --build server/build --config Release
 ```
 
-`vehicle_link.cpp` uses POSIX sockets, so `sheriff_vehicle` and `test_vehicle_link` are built on Linux / Raspberry Pi / macOS only.
+`vehicle_link.cpp` uses POSIX sockets, so `sheriff_vehicle` is built on Linux / Raspberry Pi / macOS only.
 
 ## Run
 

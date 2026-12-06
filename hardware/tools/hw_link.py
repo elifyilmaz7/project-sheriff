@@ -66,7 +66,7 @@ class HwLink:
             with self._lock:
                 if isinstance(msg, dict) and "self_check" in msg:
                     self.self_checks.append((time.monotonic(), msg))
-                elif isinstance(msg, dict) and "vbat" in msg:
+                elif isinstance(msg, dict) and "battery_v" in msg:
                     self.latest = msg
                     self.telemetry.append((time.monotonic(), msg))
                 else:
@@ -98,7 +98,7 @@ class HwLink:
     def close(self):
         self._running = False
         try:
-            self.send(vl=0.0, vr=0.0, al=0)
+            self.send(wheel_l=0, wheel_r=0, al=0)
         except Exception:
             pass
         self._thread.join(timeout=1)

@@ -16,18 +16,18 @@ import time
 from hw_link import HwLink, find_port, list_ports_text
 
 HELP = """
-Driving (m/s, the board limits to 1.5):
-  drive <left> <right>   e.g. drive 0.5 0.5 (forward)   drive 0.4 -0.4 (turn in place)   drive 5 5 (limited)
-  stop                   speed 0
+Driving (percent of motor power, the board limits to 100):
+  drive <left> <right>   e.g. drive 50 50 (forward)   drive 40 -40 (turn in place)   drive 150 150 (limited)
+  stop                   wheels 0 %
   pan <deg>              camera angle, + = right, e.g. pan 30   pan -30   pan 100 (limited to 75)
   alert on | off         police LED + buzzer (al)
   estop                  E-STOP: motors off at once (any drive command releases it)
   silence                stop sending commands: the watchdog stops the car by itself
 Looking at the board:
-  status                 last telemetry: speeds, ToF, battery, watchdog
+  status                 last telemetry: wheels, ToF, battery, watchdog
   watch [s]              print telemetry for a few seconds (default 3)
   selfcheck              SELF_CHECK answer (ToF sensors)
-  send <text>            send any line yourself, e.g. send {"vl": 0.3, "vr": 0.3}
+  send <text>            send any line yourself, e.g. send {"wheel_l": 30, "wheel_r": 30}
   help | quit
 """
 
@@ -35,7 +35,7 @@ Looking at the board:
 class Console:
     def __init__(self, hw):
         self.hw = hw
-        self.cmd = {"vl": 0.0, "vr": 0.0, "pan": 0.0, "al": 0}
+        self.cmd = {"wheel_l": 0.0, "wheel_r": 0.0, "pan_deg": 0.0, "al": 0}
         self.keep_alive = True
         self._stop = False
         threading.Thread(target=self._sender, daemon=True).start()
@@ -53,12 +53,12 @@ class Console:
             print("  no telemetry yet")
             return
         tof = ", ".join("none" if d is None else f"{d} mm" for d in m["tof"])
-        print(f"  speed    left {m['vl']:+.2f}  right {m['vr']:+.2f} m/s   wheels {m['m4']}")
-        print(f"  camera   {m['pan']:+.1f} deg")
+        print(f"  wheels   left {m['wheel_l']:+.1f} %  right {m['wheel_r']:+.1f} %   motors {m['motors_m4']}")
+        print(f"  camera   {m['pan_deg']:+.1f} deg")
         print(f"  ToF      left, middle, right = [{tof}]")
-        low = "  LOW: commands are blocked" if m["vbat"] < 10.2 else ""
-        print(f"  battery  {m['vbat']:.2f} V{low}")
-        print(f"  watchdog {'TRIPPED (motors stopped)' if m['wd'] else 'ok'}   board time {m['ts']} ms")
+        low = "  LOW: commands are blocked" if m["battery_v"] < 10.2 else ""
+        print(f"  battery  {m['battery_v']:.2f} V{low}")
+        print(f"  watchdog {'TRIPPED (motors stopped)' if m['wd'] else 'ok'}   board time {m['timestamp_ms']} ms")
         print(f"  sending  {json.dumps(self.cmd) if self.keep_alive else 'nothing (silence)'}")
 
     def watch(self, seconds):
@@ -69,8 +69,8 @@ class Console:
             if m is not None and m is not last:
                 last = m
                 tof = ["-" if d is None else d for d in m["tof"]]
-                print(f"  vl {m['vl']:+.2f}  vr {m['vr']:+.2f}  pan {m['pan']:+6.1f}  tof {tof}  "
-                      f"bat {m['vbat']:.2f} V  wd {m['wd']}")
+                print(f"  left {m['wheel_l']:+6.1f} %  right {m['wheel_r']:+6.1f} %  pan {m['pan_deg']:+6.1f}  tof {tof}  "
+                      f"bat {m['battery_v']:.2f} V  wd {m['wd']}")
             time.sleep(0.05)
 
     def run(self, line):
@@ -83,23 +83,23 @@ class Console:
         if cmd == "help":
             print(HELP)
         elif cmd == "drive":
-            vl, vr = float(args[0]), float(args[1])
-            if not (math.isfinite(vl) and math.isfinite(vr)):
-                print("  speeds must be numbers")
+            wl, wr = float(args[0]), float(args[1])
+            if not (math.isfinite(wl) and math.isfinite(wr)):
+                print("  wheel values must be numbers")
                 return True
-            self.cmd.update(vl=vl, vr=vr)
+            self.cmd.update(wheel_l=wl, wheel_r=wr)
             self.keep_alive = True
-            print(f"  sending vl={vl} vr={vr}" + ("  (the board limits it to 1.5)" if max(abs(vl), abs(vr)) > 1.5 else ""))
+            print(f"  sending left {wl} %, right {wr} %" + ("  (the board limits it to 100)" if max(abs(wl), abs(wr)) > 100 else ""))
         elif cmd == "stop":
-            self.cmd.update(vl=0.0, vr=0.0)
+            self.cmd.update(wheel_l=0.0, wheel_r=0.0)
             self.keep_alive = True
-            print("  speed 0")
+            print("  wheels 0 %")
         elif cmd == "pan":
             deg = float(args[0])
             if not math.isfinite(deg):
                 print("  angle must be a number")
                 return True
-            self.cmd["pan"] = deg
+            self.cmd["pan_deg"] = deg
             self.keep_alive = True
             print(f"  camera to {deg} deg" + ("  (the board limits it to +-75)" if abs(deg) > 75 else ""))
         elif cmd == "alert":
@@ -108,7 +108,7 @@ class Console:
             print(f"  alert {'on' if self.cmd['al'] else 'off'}")
         elif cmd == "estop":
             self.keep_alive = False
-            self.cmd.update(vl=0.0, vr=0.0)
+            self.cmd.update(wheel_l=0.0, wheel_r=0.0)
             self.hw.send(estop=1)
             print("  E-STOP sent, motors off. Type stop or drive to go on.")
         elif cmd == "silence":
@@ -149,7 +149,7 @@ def main():
 
     hw = HwLink(port, fake=a.fake)
     con = Console(hw)
-    print(f"Connected to {hw.name}. Type help for the commands, e.g. drive 0.5 0.5")
+    print(f"Connected to {hw.name}. Type help for the commands, e.g. drive 50 50")
     try:
         while True:
             try:

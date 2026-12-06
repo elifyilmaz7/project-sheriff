@@ -1,5 +1,6 @@
 # Fake ESP32 that answers like sheriff_son.ino: only for trying hw_console.py and hw_test.py without the car
-# Same commands, same telemetry fields, same limits (1.5 m/s, +-75 deg), same watchdog and e-stop behaviour.
+# Same commands, same telemetry fields, same limits (+-100 %, +-75 deg), same watchdog and e-stop behaviour.
+# No encoders: like the real board, the telemetry reports the applied wheel values (open loop).
 
 import json
 import queue
@@ -7,7 +8,7 @@ import random
 import threading
 import time
 
-MAX_SPEED = 1.5
+MAX_PCT = 100.0
 PAN_LIMIT = 75.0
 LOW_BATTERY_V = 10.2
 
@@ -18,14 +19,13 @@ class FakeEsp32:
         self.period = period_ms / 1000
         self.watchdog = watchdog_ms / 1000
         self.target = [0.0, 0.0]
-        self.speed = [0.0, 0.0]
         self.pan = 0.0
         self.wd = 0
         self.last_cmd = time.monotonic()
         self.out = queue.Queue()
         self.rx = ""
         self._running = True
-        self._emit({"self_check": "PASS", "mode": "HW_FULL_ENC_TOF", "tof_ok": [1, 1, 1]})
+        self._emit({"self_check": "PASS", "mode": "HW_OPEN_LOOP_TOF", "tof_ok": [1, 1, 1]})
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _emit(self, msg):
@@ -51,7 +51,7 @@ class FakeEsp32:
 
     def _handle(self, line):
         if line == "SELF_CHECK":
-            self._emit({"self_check": "PASS", "mode": "HW_FULL_ENC_TOF", "tof_ok": [1, 1, 1]})
+            self._emit({"self_check": "PASS", "mode": "HW_OPEN_LOOP_TOF", "tof_ok": [1, 1, 1]})
             return
         try:
             doc = json.loads(line)
@@ -67,9 +67,9 @@ class FakeEsp32:
             v = doc.get(key, default)
             return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
         self.wd = 0
-        vl, vr = num("vl", self.target[0]), num("vr", self.target[1])
-        self.target = [max(-MAX_SPEED, min(MAX_SPEED, v)) for v in (vl, vr)]
-        self.pan = max(-PAN_LIMIT, min(PAN_LIMIT, num("pan", self.pan)))
+        wl, wr = num("wheel_l", self.target[0]), num("wheel_r", self.target[1])
+        self.target = [max(-MAX_PCT, min(MAX_PCT, v)) for v in (wl, wr)]
+        self.pan = max(-PAN_LIMIT, min(PAN_LIMIT, num("pan_deg", self.pan)))
         self.last_cmd = time.monotonic()
 
     def _loop(self):
@@ -80,9 +80,7 @@ class FakeEsp32:
             if now - self.last_cmd > self.watchdog and not self.wd:
                 self.wd = 1
                 self.target = [0.0, 0.0]
-            for i in range(2):
-                self.speed[i] += (self.target[i] - self.speed[i]) * 0.6     # wheels need a moment to speed up
-            vl, vr = (round(s + random.gauss(0, 0.01), 2) if abs(s) > 0.02 else 0.0 for s in self.speed)
+            wl, wr = (round(v, 1) for v in self.target)
             tof = [random.choice([None, random.randint(300, 1900)]) for _ in range(3)]
-            self._emit({"vl": vl, "vr": vr, "m4": [vl, vl, vr, vr], "pan": round(self.pan, 1), "tof": tof,
-                        "vbat": self.battery_v, "wd": self.wd, "ts": int((now - t0) * 1000)})
+            self._emit({"wheel_l": wl, "wheel_r": wr, "motors_m4": [wl, wl, wr, wr], "pan_deg": round(self.pan, 1),
+                        "tof": tof, "battery_v": self.battery_v, "wd": self.wd, "timestamp_ms": int((now - t0) * 1000)})

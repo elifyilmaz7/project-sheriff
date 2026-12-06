@@ -84,23 +84,23 @@ def run(hw, a):
     # 3. telemetry fields and types
     m = hw.latest
     problems = []
-    for key in ("vl", "vr", "m4", "pan", "tof", "vbat", "wd", "ts"):
+    for key in ("wheel_l", "wheel_r", "motors_m4", "pan_deg", "tof", "battery_v", "wd", "timestamp_ms"):
         if key not in m:
             problems.append(f"missing {key}")
     if not problems:
-        if not (isinstance(m["m4"], list) and len(m["m4"]) == 4):
-            problems.append("m4 must have 4 values")
+        if not (isinstance(m["motors_m4"], list) and len(m["motors_m4"]) == 4):
+            problems.append("motors_m4 must have 4 values")
         if not (isinstance(m["tof"], list) and len(m["tof"]) == 3):
             problems.append("tof must have 3 values")
         if m["wd"] not in (0, 1):
             problems.append("wd must be 0 or 1")
-        if not all(isinstance(m[k], (int, float)) for k in ("vl", "vr", "pan", "vbat", "ts")):
-            problems.append("vl, vr, pan, vbat, ts must be numbers")
+        if not all(isinstance(m[k], (int, float)) for k in ("wheel_l", "wheel_r", "pan_deg", "battery_v", "timestamp_ms")):
+            problems.append("wheel_l, wheel_r, pan_deg, battery_v, timestamp_ms must be numbers")
     report("telemetry format", not problems, ", ".join(problems))
 
     # 4. telemetry rate
     tel = wait_telemetry(hw, 3.0)
-    ts = [x["ts"] for x in tel]
+    ts = [x["timestamp_ms"] for x in tel]
     gaps = [b - c for b, c in zip(ts[1:], ts)]
     mean = sum(gaps) / len(gaps) if gaps else 0
     report("telemetry period", gaps and abs(mean - a.period_ms) <= a.period_ms * 0.3,
@@ -112,14 +112,14 @@ def run(hw, a):
     report("ToF values are null or 1..2000 mm", not bad, f"{seen} readings, {len(bad)} wrong")
 
     # 6. battery
-    vbat = hw.latest["vbat"]
+    vbat = hw.latest["battery_v"]
     battery_ok = LOW_BATTERY_V <= vbat <= 13.0
     report("battery voltage", battery_ok, f"{vbat} V (lockout {LOW_BATTERY_V} V)")
     if not battery_ok:
         print("      Below the lockout the firmware blocks every command. Battery switch on?")
 
     # 7-11 need the battery and moving parts
-    names = ["camera pan command and +-75 deg limit", "wheels turn and encoders see it",
+    names = ["camera pan command and +-75 deg limit", "wheel command is applied, limited to 100 %",
              "E-STOP stops the wheels", "watchdog stops the car when commands stop",
              "bad input does not break the board"]
     if not battery_ok:
@@ -131,7 +131,7 @@ def run(hw, a):
         motor_tests(hw, a)
 
     # 11. bad input (works without battery)
-    for line in ("{bad json", "hello", '{"vl": "fast"}', "[1, 2, 3]", "x" * 300):
+    for line in ("{bad json", "hello", '{"wheel_l": "fast"}', "[1, 2, 3]", "x" * 300):
         hw.send_line(line)
     time.sleep(0.3)
     sc = hw.self_check()
@@ -145,41 +145,46 @@ def motor_tests(hw, a):
     # 7. pan: the board reports the commanded angle, clamped to +-75
     got = {}
     for want in (30, -30, 100, -100):
-        hw.send(vl=0.0, vr=0.0, pan=want)
+        hw.send(wheel_l=0, wheel_r=0, pan_deg=want)
         time.sleep(period * 3 + 0.3)
-        got[want] = hw.latest["pan"]
-    hw.send(vl=0.0, vr=0.0, pan=0)
+        got[want] = hw.latest["pan_deg"]
+    hw.send(wheel_l=0, wheel_r=0, pan_deg=0)
     ok = got[30] == 30 and got[-30] == -30 and got[100] == 75 and got[-100] == -75
     report("camera pan command and +-75 deg limit", ok,
            f"30->{got[30]}, -30->{got[-30]}, 100->{got[100]}, -100->{got[-100]}")
 
-    # 8. wheels turn forward, encoders measure it
+    # 8. wheels turn forward: no encoders, so the board reports the value it applies (open loop)
     t0 = time.monotonic()
-    drive_for(hw, 2.0, vl=0.5, vr=0.5, pan=0)
-    tel = hw.telemetry_since(t0 + 1.0)
-    vl = max((x["vl"] for x in tel), default=0)
-    vr = max((x["vr"] for x in tel), default=0)
-    report("wheels turn and encoders see it", vl > 0.1 and vr > 0.1, f"measured vl={vl}, vr={vr} for 0.5 m/s")
+    drive_for(hw, 1.0, wheel_l=50, wheel_r=50, pan_deg=0)
+    tel = hw.telemetry_since(t0 + 0.5)
+    wl = max((x["wheel_l"] for x in tel), default=0)
+    wr = max((x["wheel_r"] for x in tel), default=0)
+    t0 = time.monotonic()
+    drive_for(hw, 1.0, wheel_l=150, wheel_r=150, pan_deg=0)
+    tel = hw.telemetry_since(t0 + 0.5)
+    top = max((x["wheel_l"] for x in tel), default=0)
+    report("wheel command is applied, limited to 100 %", wl == 50 and wr == 50 and top == 100,
+           f"50 % -> {wl}/{wr} %, 150 % -> {top} %")
 
     # 9. e-stop while moving
     hw.send(estop=1)
     t0 = time.monotonic()
     time.sleep(1.0 + period * 2)
     last = hw.telemetry_since(t0 + 0.8)
-    stopped = bool(last) and all(abs(x["vl"]) < 0.05 and abs(x["vr"]) < 0.05 for x in last)
-    report("E-STOP stops the wheels", stopped, "speed 0 within 1 s")
-    hw.send(estop=0, vl=0.0, vr=0.0)
+    stopped = bool(last) and all(abs(x["wheel_l"]) < 1 and abs(x["wheel_r"]) < 1 for x in last)
+    report("E-STOP stops the wheels", stopped, "wheels 0 % within 1 s")
+    hw.send(estop=0, wheel_l=0, wheel_r=0)
 
     # 10. watchdog: one drive command, then nothing
-    drive_for(hw, 0.5, vl=0.4, vr=0.4)
+    drive_for(hw, 0.5, wheel_l=40, wheel_r=40)
     t0 = time.monotonic()
     time.sleep(a.watchdog_ms / 1000 + 1.0 + period * 2)
     last = hw.telemetry_since(t0 + a.watchdog_ms / 1000 + 0.8)
     tripped = bool(last) and all(x["wd"] == 1 for x in last)
-    still = bool(last) and all(abs(x["vl"]) < 0.05 and abs(x["vr"]) < 0.05 for x in last)
+    still = bool(last) and all(abs(x["wheel_l"]) < 1 and abs(x["wheel_r"]) < 1 for x in last)
     report("watchdog stops the car when commands stop", tripped and still,
            f"wd={last[-1]['wd'] if last else '?'} after {a.watchdog_ms:.0f} ms without commands")
-    hw.send(vl=0.0, vr=0.0)      # clears the watchdog flag
+    hw.send(wheel_l=0, wheel_r=0)      # clears the watchdog flag
 
 
 if __name__ == "__main__":

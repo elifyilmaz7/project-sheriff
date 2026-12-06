@@ -43,10 +43,10 @@ inline constexpr double CAPTURE_DIST_M = 0.6;  // default capture distance until
 
 inline const std::set<std::string> TARGET_PHASES = {"ACQUIRE", "PURSUIT", "APPROACH", "ALIGN", "DOCUMENT", "NOTIFY"};
 
-// Proportional wheel values (left, right) Control gives in each phase, -1..1
+// Wheel commands in percent (left, right) Control gives in each phase, -100..100
 inline const std::map<std::string, std::pair<double, double>> PHASE_WHEELS = {
-    {"PATROL", {0.3, 0.3}},     {"ACQUIRE", {0.15, 0.2}}, {"PURSUIT", {0.7, 0.75}}, {"LOST", {0.2, -0.2}},
-    {"APPROACH", {0.3, 0.3}},   {"ALIGN", {0.08, -0.08}}, {"DOCUMENT", {0.0, 0.0}}, {"NOTIFY", {0.0, 0.0}}};
+    {"PATROL", {30, 30}},     {"ACQUIRE", {15, 20}}, {"PURSUIT", {70, 75}}, {"LOST", {20, -20}},
+    {"APPROACH", {30, 30}},   {"ALIGN", {8, -8}},    {"DOCUMENT", {0, 0}},  {"NOTIFY", {0, 0}}};
 
 inline std::string default_url() {
     const char* key = std::getenv("SHERIFF_KEY");
@@ -395,8 +395,8 @@ private:
         auto [wl, wr] = running_ ? PHASE_WHEELS.at(ph) : std::pair<double, double>{0.0, 0.0};
         const double lim = sheriff::WHEEL_LIMIT;
         // what the ESP32 applies is close to what Control asked for
-        double ml = round_to(clamp(wl * 0.95 + gauss(0.01), -lim, lim), 3);
-        double mr = round_to(clamp(wr * 0.95 + gauss(0.01), -lim, lim), 3);
+        double ml = round_to(clamp(wl * 0.95 + gauss(1.0), -lim, lim), 1);
+        double mr = round_to(clamp(wr * 0.95 + gauss(1.0), -lim, lim), 1);
         json front = dist ? json(static_cast<int>(std::min(*dist * 1000, double(sheriff::TOF_MAX)))) : side_tof();
 
         m["pan_deg"] = round_to(pan, 1);

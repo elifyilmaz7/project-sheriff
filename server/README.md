@@ -27,6 +27,15 @@ cmake -S server -B server/build
 cmake --build server/build --config Release
 ```
 
+With MSYS2 / MinGW (g++) instead of Visual Studio:
+
+```
+cmake -S server -B server/build -G "MinGW Makefiles"
+cmake --build server/build
+```
+
+Git and CMake must be installed either way (the first build downloads the libraries).
+
 `vehicle_link.cpp` uses POSIX sockets, so `sheriff_vehicle` is built on Linux / Raspberry Pi / macOS only.
 
 ## Run
@@ -37,7 +46,7 @@ server/build/mock_sheriff --url "ws://127.0.0.1:8000/ws/vehicle?key=MYKEY" --aut
 server/build/sheriff_vehicle --url ws://127.0.0.1:8000/ws/vehicle --key MYKEY   # Linux / Pi
 ```
 
-On Windows the programs are in `server/build/Release/`.
+With Visual Studio the programs are in `server/build/Release/`, with MinGW in `server/build/`.
 
 Demos (start a server with its own database first, so `sheriff.db` is not touched):
 

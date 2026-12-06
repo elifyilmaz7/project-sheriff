@@ -294,7 +294,7 @@ private:
                       up ? "CONNECTED" : "LINK_LOST", s["link"].value("loss_rate", 0.0) * 100, rtt.c_str());
         print(line);
         print("vehicle:   phase " + str(tel.value("phase", json("-"))) + "   wheels " + str(tel.value("wheel_l", json("-"))) +
-              " / " + str(tel.value("wheel_r", json("-"))) + "   pan " + str(tel.value("pan_deg", json("-"))) +
+              " / " + str(tel.value("wheel_r", json("-"))) + " %   pan " + str(tel.value("pan_deg", json("-"))) +
               " deg   battery " + str(tel.value("battery_v", json("-"))) + " V");
         long long rejected = 0;
         for (auto& [k, v] : s["validator"]["rejected"].items()) rejected += v.get<long long>();

@@ -59,8 +59,8 @@ struct MockOnboard {
         std::lock_guard<std::mutex> lk(mtx);
         bool pursuit = phase == "PURSUIT";
         return {{"phase", phase},
-                {"wheel_l", pursuit ? 0.68 : 0.0},
-                {"wheel_r", pursuit ? 0.36 : 0.0},
+                {"wheel_l", pursuit ? 68.0 : 0.0},  // percent
+                {"wheel_r", pursuit ? 36.0 : 0.0},
                 {"heading_err_deg", pursuit ? pan_deg : 0.0},
                 {"target_dist_m", pursuit ? json(1.15) : json(nullptr)},
                 {"target_heading_deg", nullptr},
@@ -78,8 +78,8 @@ struct MockOnboard {
         std::lock_guard<std::mutex> lk(mtx);
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
         bool pursuit = phase == "PURSUIT";
-        double wl = pursuit ? 0.66 : 0.0;
-        double wr = pursuit ? 0.35 : 0.0;
+        double wl = pursuit ? 66.0 : 0.0;
+        double wr = pursuit ? 35.0 : 0.0;
         pan_deg = servo_override_en ? servo_override_deg : (pursuit ? -12.5 : 0.0);
         return {{"motors_m4", {wl, wl, wr, wr}},  // order FL, BL, FR, BR
                 {"pan_deg", pan_deg},

@@ -14,8 +14,8 @@ from server.tests.cpp_tools import Store
 # A valid telemetry message (schemas.h); change fields with keyword arguments
 def tel(seq, t, phase="PATROL", **kw):
     m = {"type": "telemetry", "source": "sim", "seq": seq, "t": t, "phase": phase,
-         "visible": False, "pan_deg": 0.0, "wheel_l": 0.5, "wheel_r": 0.5,
-         "motors_m4": [0.5, 0.5, 0.5, 0.5], "tof": [None, 800, None], "battery_v": 12.0,
+         "visible": False, "pan_deg": 0.0, "wheel_l": 50.0, "wheel_r": 50.0,
+         "motors_m4": [50.0, 50.0, 50.0, 50.0], "tof": [None, 800, None], "battery_v": 12.0,
          "wd": 0, "capture_count_s": 0}
     m.update(kw)
     return m

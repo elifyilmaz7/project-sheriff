@@ -1,24 +1,25 @@
-# Stand-in for the RECEIVING part of server.py, only for the SRV tests until server.py exists:
-#   mock vehicle -> validator -> storage, plus a simple 3 s link monitor that marks outages.
-# When server.py is ready, the server-side SRV tests use the real server instead (see test_srv.py).
+# Stand-in for the RECEIVING part of the server, only for the SRV tests:
+#   C++ fake vehicle (mock_sheriff) -> C++ Validator -> C++ Storage (both through sheriff_cli),
+#   plus a simple 3 s link monitor that marks outages.
+# The server-side SRV tests (test_srv_server.py) use the real server instead.
 
 import asyncio
+import json
 
-from server.mock_sheriff import LinkClosed
-from server.validator import Validator
+from server.tests.ws_server import LinkClosed
 
 
 class Pipeline:
-    def __init__(self, storage, link_lost_s=3.0):
-        self.storage = storage
+    def __init__(self, store, link_lost_s=3.0):
+        self.store = store                 # cpp_tools.Store
         self.link_lost_s = link_lost_s
-        self.v = Validator()
         self.accepted = []        # accepted vehicle messages, as dicts
         self.rejected = []        # (raw message, reason)
         self.link = "CONNECTED"
         self.link_changes = []    # (seconds since start, status)
         self._last_rx = None
         self._t0 = None
+        self._first = True
 
     def _now(self):
         return asyncio.get_running_loop().time()
@@ -27,25 +28,23 @@ class Pipeline:
     async def run(self, conn):
         if self._t0 is None:
             self._t0 = self._now()
-        self.v.reset_seq()
+        if not self._first:
+            self.store.cli.call("reset_seq")   # the vehicle reconnected: its seq may start again
+        self._first = False
         monitor = asyncio.create_task(self._monitor())
         try:
             while True:
                 raw = await conn.recv()
                 self._last_rx = self._now()
-                r = self.v.check_vehicle(raw)
-                if not r.ok:
-                    self.rejected.append((raw, r.reason))
+                r = self.store.ingest(raw)          # validate, then store telemetry and events
+                if not r["ok"]:
+                    self.rejected.append((raw, r["reason"]))
                     continue
-                m = r.message
-                if r.msg_type == "telemetry":
-                    self.storage.put_telemetry(m)
-                elif r.msg_type == "event":
-                    self.storage.put_event(m)
+                m = json.loads(raw)
                 # link is back: marked with the time of the first FRESH message (not a resent old event)
-                if self.link == "LINK_LOST" and r.msg_type in ("telemetry", "heartbeat"):
-                    self._set_link("CONNECTED", m.t)
-                self.accepted.append(m.model_dump(mode="json"))
+                if self.link == "LINK_LOST" and r["msg_type"] in ("telemetry", "heartbeat"):
+                    self._set_link("CONNECTED", m["t"])
+                self.accepted.append(m)
         except LinkClosed:
             pass
         finally:
@@ -61,7 +60,7 @@ class Pipeline:
     def _set_link(self, status, t):
         self.link = status
         self.link_changes.append((round(self._now() - self._t0, 3), status))
-        self.storage.mark_link(status, t=t)
+        self.store.mark_link(status, t=t)
 
     def of_type(self, typ):
         return [m for m in self.accepted if m["type"] == typ]

@@ -1,53 +1,51 @@
 # SRV-T1 ... SRV-T7 from the Server Module Documentation (section 6): the parts about validation and storage,
-# with the fake vehicle -> validator -> storage chain. The server parts are in test_srv_server.py.
+# with the C++ fake vehicle -> C++ validator -> C++ storage chain. The server parts are in test_srv_server.py.
+# Build first:  cmake -S server -B server/build  and  cmake --build server/build
 #
 # Run all:          pytest -q server/tests
 # Only SRV tests:   pytest -q server/tests/test_srv.py
 # Full 10-minute load test (SRV-T3):  set SRV_T3_SECONDS=600 (PowerShell: $env:SRV_T3_SECONDS=600) then run
 
 import asyncio
-import json
 import os
 import sqlite3
 import time
 
 import pytest
 
-from server.tests.memory_link import MemoryServer
-from server.mock_sheriff import Faults, MockSheriff
+from server.tests.cpp_tools import CppValidator, MockProcess, Store, mock_flags
 from server.tests.pipeline import Pipeline
-from server.schemas import Link
-from server.storage import Storage
-from server.validator import Validator
 from server.tests.test_storage import evt, tel
+from server.tests.ws_server import WsServer
 
 
 def run(coro):
     return asyncio.run(coro)
 
 
-# Runs the mock vehicle -> pipeline -> storage for `seconds`, then ends the mission.
-# Gives back (pipeline, mission summary, database path).
+# Runs the C++ fake vehicle -> pipeline -> C++ storage for `seconds`, then ends the mission.
+# Gives back (pipeline, mission summary, mission id).
 async def record(db_path, seconds, mission="srv test", link_lost_s=3.0, **car_kw):
-    storage = Storage(db_path)
-    await storage.start()
-    mid = await storage.start_mission(mission)
-    pipe = Pipeline(storage, link_lost_s=link_lost_s)
-    srv = MemoryServer()
-    car_kw.setdefault("seed", 1)
-    car = MockSheriff(connector=srv.connect, **car_kw)
+    store = Store(db_path)
+    mid = store.start_mission(mission)
+    pipe = Pipeline(store, link_lost_s=link_lost_s)
+    srv = await WsServer().start()
+    car = MockProcess(srv.url(), *mock_flags(**car_kw)).start()
 
     async def serve():
         while True:
             await pipe.run(await srv.accept(timeout=60))
 
-    async with car:
-        server_task = asyncio.create_task(serve())
+    server_task = asyncio.create_task(serve())
+    try:
         await asyncio.sleep(seconds)
+    finally:
         server_task.cancel()
-    await storage.end_mission("DONE")
-    summary = await storage.mission_summary(mid)
-    await storage.stop()
+        car.stop()
+        await srv.close()
+    store.end_mission("DONE")
+    summary = store.mission_summary(mid)
+    store.cli.quit()
     return pipe, summary, mid
 
 
@@ -63,16 +61,16 @@ def rows(path, sql, *args):
 
 # =====================================================================
 # SRV-T1 Validation: valid messages, then a missing field, unknown phase,
-# conf = 1.7, tof out of range and a repeated seq.
+# conf = 1.7, tof out of range and a repeated seq. (The C++ Validator of part 1.)
 # =====================================================================
 
 def test_t1_valid_messages_accepted():
-    v = Validator()
-    for m in (tel(0, 0.0), evt(0, 0.1), {"type": "heartbeat", "source": "sim", "seq": 0, "t": 1.0},
-              {"type": "pong", "id": 1}, {"type": "ack", "cmd_id": 1, "ok": True}):
-        r = v.check_vehicle(m)
-        assert r.ok, (m["type"], r.reason, r.detail)
-    assert v.accepted == 5 and v.rejected == {}
+    with CppValidator() as v:
+        for m in (tel(0, 0.0), evt(0, 0.1), {"type": "heartbeat", "source": "sim", "seq": 0, "t": 1.0},
+                  {"type": "pong", "id": 1}, {"type": "ack", "cmd_id": 1, "ok": True}):
+            r = v.check_vehicle(m)
+            assert r["ok"], (m["type"], r["reason"], r["detail"])
+        assert v.counts() == (5, {})
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -91,30 +89,31 @@ def test_t1_bad_telemetry_rejected(change, reason):
     if "drop" in change:
         del m[change.pop("drop")]
     m.update(change)
-    v = Validator()
-    r = v.check_vehicle(m)
-    assert not r.ok and r.reason == reason, r.detail
-    assert v.rejected == {reason: 1}
+    with CppValidator() as v:
+        r = v.check_vehicle(m)
+        assert not r["ok"] and r["reason"] == reason, r["detail"]
+        assert v.counts()[1] == {reason: 1}
 
 
 def test_t1_repeated_and_falling_seq_rejected():
-    v = Validator()
-    assert v.check_vehicle(tel(5, 0.0)).ok
-    assert v.check_vehicle(tel(5, 0.03)).reason == "bad_seq"     # repeated
-    assert v.check_vehicle(tel(4, 0.06)).reason == "bad_seq"     # falling
-    assert v.check_vehicle(tel(6, 0.09)).ok                       # goes on normally
-    assert v.check_vehicle(evt(0, 0.1)).ok                        # each type has its own counter
+    with CppValidator() as v:
+        assert v.check_vehicle(tel(5, 0.0))["ok"]
+        assert v.check_vehicle(tel(5, 0.03))["reason"] == "bad_seq"     # repeated
+        assert v.check_vehicle(tel(4, 0.06))["reason"] == "bad_seq"     # falling
+        assert v.check_vehicle(tel(6, 0.09))["ok"]                       # goes on normally
+        assert v.check_vehicle(evt(0, 0.1))["ok"]                        # each type has its own counter
 
 
 @pytest.mark.parametrize("raw", ["not json", "[1, 2]", "null", '{"type": "selfie"}', '{"no_type": 1}', "", "{"])
 def test_t1_garbage_does_not_crash(raw):
-    r = Validator().check_vehicle(raw)
-    assert not r.ok and r.reason in ("bad_json", "unknown_type")
+    with CppValidator() as v:
+        r = v.check_vehicle(raw)
+    assert not r["ok"] and r["reason"] in ("bad_json", "unknown_type")
 
 
 def test_t1_bad_messages_are_not_stored_and_server_keeps_going(db_path):
-    faults = Faults(bad_seq_every=9, bad_phase_every=13, out_of_range_every=17)
-    pipe, summary, mid = run(record(db_path, 2.0, rate_hz=30, faults=faults))
+    pipe, summary, mid = run(record(db_path, 2.0, rate_hz=30, bad_seq_every=9, bad_phase_every=13,
+                                    out_of_range_every=17))
     reasons = {r for _, r in pipe.rejected}
     assert reasons == {"bad_seq", "unknown_value", "out_of_range"}
     stored = rows(db_path, "SELECT COUNT(*) FROM telemetry WHERE mission_id=?", mid)[0][0]
@@ -130,28 +129,35 @@ DOC_TELEMETRY = {"type": "telemetry", "source": "sheriff", "seq": 372, "t": 12.4
                  "target_dist_m": 1.15, "pan_deg": -12.5, "heading_err_deg": -12.5,
                  "vl_ref": 0.68, "vr_ref": 0.36, "vl": 0.66, "vr": 0.35, "motors_m4": [0.66, 0.65, 0.35, 0.36],
                  "tof": [1900, 1400, 1800], "battery_v": 11.4, "wd": 0, "capture_count_s": 0}
+DOC_TUNE = {"cmd_id": 102, "type": "TUNE_PARAMS", "servo_pid": [1.2, 0, 0.1], "steer_pid": [3.2, 0, 0.2],
+            "speed_pid": [1.5, 0.1, 0.05], "vmax": 1.5, "w_ref": 396}
 
 
 def test_t1_document_examples():
-    v = Validator()
-    for m in (DOC_EVENT, {"type": "heartbeat", "source": "sheriff", "seq": 390, "t": 13.00},
-              {"type": "pong", "id": 7}, {"type": "ack", "cmd_id": 101, "ok": True},
-              {"type": "ack", "cmd_id": 102, "ok": False, "reason": "out_of_range"}):
-        assert v.check_vehicle(m).ok, m
-    for c in ({"cmd_id": 101, "type": "COMMAND", "action": "START_MISSION"},
-              {"cmd_id": 101, "type": "COMMAND", "action": "STOP"},
-              {"cmd_id": 102, "type": "TUNE_PARAMS", "servo_pid": [1.2, 0, 0.1], "steer_pid": [3.2, 0, 0.2],
-               "speed_pid": [1.5, 0.1, 0.05], "vmax": 1.5, "w_ref": 396},
-              {"cmd_id": 103, "type": "SERVO_OVERRIDE", "servo_override_en": True, "servo_override_deg": 35.0}):
-        assert v.check_command(c).ok, c
-    # the document's own rule: vmax above 1.5 m/s is rejected with out_of_range
-    r = v.check_command({"cmd_id": 104, "type": "TUNE_PARAMS", "vmax": 1.6})
-    assert not r.ok and r.reason == "out_of_range"
+    with CppValidator() as v:
+        for m in (DOC_EVENT, {"type": "heartbeat", "source": "sheriff", "seq": 390, "t": 13.00},
+                  {"type": "pong", "id": 7}, {"type": "ack", "cmd_id": 101, "ok": True},
+                  {"type": "ack", "cmd_id": 102, "ok": False, "reason": "out_of_range"}):
+            assert v.check_vehicle(m)["ok"], m
+        for c in ({"cmd_id": 101, "type": "COMMAND", "action": "START_MISSION"},
+                  {"cmd_id": 101, "type": "COMMAND", "action": "STOP"},
+                  {"cmd_id": 103, "type": "SERVO_OVERRIDE", "servo_override_en": True, "servo_override_deg": 35.0}):
+            assert v.check_command(c)["ok"], c
+        # schemas.h rule: w_ref above the 640 px image width is rejected with out_of_range
+        r = v.check_command({"cmd_id": 104, "type": "TUNE_PARAMS", "w_ref": 700})
+        assert not r["ok"] and r["reason"] == "out_of_range"
 
 
+@pytest.mark.xfail(strict=True, reason="DOCUMENT/SCHEMA MISMATCH: the examples in section 3 of the Server Module "
+                   "Documentation still use vl_ref/vr_ref/vl/vr and vmax, but schemas.h now uses wheel_l/wheel_r "
+                   "(-100..100) and has no vmax. Update the document; then this test passes and the xfail mark "
+                   "must be removed.")
 def test_t1_document_telemetry_example():
-    r = Validator().check_vehicle(DOC_TELEMETRY)
-    assert r.ok, r.detail
+    with CppValidator() as v:
+        r = v.check_vehicle(DOC_TELEMETRY)
+        c = v.check_command(DOC_TUNE)
+    assert r["ok"], r["detail"]
+    assert c["ok"], c["detail"]
 
 
 # =====================================================================
@@ -161,7 +167,7 @@ def test_t1_document_telemetry_example():
 @pytest.mark.parametrize("rate", [20, 30])
 def test_t2_known_skipped_seqs_are_counted(db_path, rate):
     skip = {10, 11, 12, 25}
-    pipe, summary, mid = run(record(db_path, 2.5, rate_hz=rate, faults=Faults(skip_seqs=skip)))
+    pipe, summary, mid = run(record(db_path, 2.5, rate_hz=rate, skip_seqs=skip))
     seqs = [m["seq"] for m in pipe.of_type("telemetry")]
     assert not skip & set(seqs)                          # the skipped ones never arrived
     assert summary["missing_seq"] == len(skip)
@@ -171,38 +177,31 @@ def test_t2_known_skipped_seqs_are_counted(db_path, rate):
 
 
 def test_t2_random_loss_rate(db_path):
-    pipe, summary, mid = run(record(db_path, 3.0, rate_hz=30, faults=Faults(drop=0.1), seed=7))
+    pipe, summary, mid = run(record(db_path, 3.0, rate_hz=30, drop=0.1, seed=7))
     assert 0.03 < summary["link_loss_rate"] < 0.2
 
 
 # =====================================================================
 # SRV-T3 Load: 30 messages per second for 10 minutes (18,000).
-# Storage part here; the UI/twin part needs server.py (see the end of the file).
+# Storage part here; the UI/twin part is in test_srv_server.py.
 # =====================================================================
 
 def test_t3_storage_keeps_18000_messages(db_path):
-    async def body():
-        s = Storage(db_path)
-        await s.start()
-        mid = await s.start_mission("load")
+    with Store(db_path) as s:
+        mid = s.start_mission("load")
         start = time.monotonic()
         biggest_queue = 0
         # 10 minutes of data: each second's 30 messages arrive together, then a short pause.
         # The pause is ~1 ms instead of 1 s, so this is about 60x (or more) faster than the real stream.
         for sec in range(600):
-            for i in range(30):
-                seq = sec * 30 + i
-                s.put_telemetry(tel(seq, round(seq / 30, 3)))
+            s.put_many("telemetry", [tel(sec * 30 + i, round((sec * 30 + i) / 30, 3)) for i in range(30)])
             if sec % 10 == 0:
                 s.put_event(evt(sec // 10, sec, "PHASE_CHANGE", "PATROL", {"from": "PATROL", "to": "PATROL"}))
-            biggest_queue = max(biggest_queue, len(s.tel_q))
-            await asyncio.sleep(0.001)
-        await s.end_mission()
+            biggest_queue = max(biggest_queue, s.stats()["tel_queue"])
+            time.sleep(0.001)
+        s.end_mission()
         took = time.monotonic() - start
-        summary = await s.mission_summary(mid)
-        await s.stop()
-        return summary, took, biggest_queue
-    summary, took, biggest_queue = run(body())
+        summary = s.mission_summary(mid)
     assert summary["telemetry_count"] == 18000
     assert summary["dropped_by_storage"] == 0
     assert summary["missing_seq"] == 0
@@ -229,8 +228,8 @@ def test_t3_realtime_stream(db_path):
 
 def test_t4_link_cut_10s_two_events_queued(db_path):
     # silent from t=1.0 to t=11.0; the phase change at t=1.5 makes PHASE_CHANGE + TARGET_FOUND during it
-    faults = Faults(silence_after=1.0, silence_for=10.0)
-    pipe, summary, mid = run(record(db_path, 12.5, rate_hz=30, auto_start=True, faults=faults,
+    pipe, summary, mid = run(record(db_path, 12.5, rate_hz=30, auto_start=True,
+                                    silence_after=1.0, silence_for=10.0,
                                     scenario=[("PATROL", 1.5), ("ACQUIRE", 30)]))
 
     # link monitor: LINK_LOST about 3 s after the last message, CONNECTED again after the silence
@@ -256,7 +255,7 @@ def test_t4_link_cut_10s_two_events_queued(db_path):
 
 
 # =====================================================================
-# SRV-T6 Replay: recorded simulation run back (storage part; "to the twin" needs server.py).
+# SRV-T6 Replay: recorded simulation run back (storage part; "to the twin" is in test_srv_server.py).
 # =====================================================================
 
 FAST = [("PATROL", 0.2), ("ACQUIRE", 0.2), ("PURSUIT", 0.3), ("LOST", 0.2), ("ACQUIRE", 0.1),
@@ -273,42 +272,41 @@ def test_t6_summary_of_a_full_mission(db_path):
     assert summary["link_outages"] == 0
 
 
+def is_link_message(m):
+    # the same "link" message the server sends the UI (schemas.h: status, loss_rate 0..1, rtt_ms?)
+    return (set(m) == {"type", "status", "loss_rate", "rtt_ms"} and m["status"] in ("CONNECTED", "LINK_LOST")
+            and 0 <= m["loss_rate"] <= 1)
+
+
 def test_t6_replay_gives_back_the_recorded_run(db_path):
-    faults = Faults(silence_after=1.0, silence_for=0.6)        # short outage, so link marks are in the record
+    # short outage, so link marks are in the record
     pipe, summary, mid = run(record(db_path, 2.6, rate_hz=50, auto_start=True, scenario=FAST,
-                                    faults=faults, link_lost_s=0.3))
+                                    silence_after=1.0, silence_for=1.2, link_lost_s=0.6))
 
-    async def replay(speed):
-        s = Storage(db_path)
-        await s.start()
-        start = time.monotonic()
-        out = [m async for m in s.replay(mid, speed=speed)]
-        took = time.monotonic() - start
-        await s.stop()
-        return out, took
+    with Store(db_path) as s:
+        out, _ = s.replay(mid, speed=None)
+        _, took = s.replay(mid, speed=4.0)
 
-    out, _ = run(replay(None))
     vehicle = [m for m in out if m["type"] != "link"]
     recorded = sorted(pipe.of_type("telemetry") + pipe.of_type("event"), key=lambda m: m["t"])
-    assert sorted(vehicle, key=lambda m: (m["t"], m["type"])) == sorted(recorded, key=lambda m: (m["t"], m["type"]))
+    key = lambda m: (m["t"], m["type"])                                              # noqa: E731
+    assert sorted(vehicle, key=key) == sorted(recorded, key=key)
     ts = [m["t"] for m in out if "t" in m]
     assert ts == sorted(ts)                                    # in vehicle time order
 
     links = [m for m in out if m["type"] == "link"]
     assert [m["status"] for m in links] == ["LINK_LOST", "CONNECTED"]
-    for m in links:
-        Link.model_validate(m)                                 # the UI can read them as normal link messages
+    assert all(is_link_message(m) for m in links)              # the UI can read them as normal link messages
 
-    v = Validator()                                            # replayed vehicle messages are still valid
-    assert all(v.check_vehicle(m).ok for m in vehicle)
+    with CppValidator() as v:                                  # replayed vehicle messages are still valid
+        assert all(v.check_vehicle(m)["ok"] for m in vehicle)
 
-    _, took = run(replay(4.0))
     span = vehicle[-1]["t"] - vehicle[0]["t"]
     assert span / 4 * 0.7 <= took <= span / 4 + 0.6
 
 
 # =====================================================================
-# The server-side parts of SRV-T2 ... SRV-T6 are in test_srv_server.py (they run the real server.py).
+# The server-side parts of SRV-T2 ... SRV-T6 are in test_srv_server.py (they run the real server).
 # SRV-T7 is done by hand with the real vehicle.
 # =====================================================================
 

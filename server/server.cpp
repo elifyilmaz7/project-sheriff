@@ -33,6 +33,15 @@ static std::string mission_timestamp() {
 }
 
 
+// Crow sends the close() text as the whole close frame body, but a close body must start with
+// a 2-byte status code (RFC 6455 5.5.1); without it a client reads "do" of "done" as code 25711.
+static std::string close_payload(unsigned code, const std::string& reason) {
+    std::string out;
+    out.push_back(static_cast<char>((code >> 8) & 0xFF));
+    out.push_back(static_cast<char>(code & 0xFF));
+    return out + reason;
+}
+
 // ── is_local ────────────────────────────────────────
 
 bool is_local(const std::string& raw_ip) {
@@ -447,7 +456,7 @@ void run_server(const Config& cfg) {
                 state->loss.reset();
             }
             // close eski ws'yi kilidin DIŞINDA yap → deadlock yok
-            if (old_ws) try { old_ws->close("replaced"); } catch (...) {}
+            if (old_ws) try { old_ws->close(close_payload(1000, "replaced")); } catch (...) {}
 
             state->ui.broadcast(state->monitor.link_msg("CONNECTED"));
             for (auto& s : unacked) state->commands.resend_stop(s);
@@ -642,33 +651,42 @@ void run_server(const Config& cfg) {
             try {
                 long long mid = std::stoll(idp);
                 if (!state->storage.mission_exists(mid)) return false;
-                *userdata = reinterpret_cast<void*>(static_cast<intptr_t>(mid));
+                // speed: 1 = real time (default), 4 = four times faster, 0 = as fast as possible
+                double speed = 1.0;
+                if (auto sp = req.url_params.get("speed")) speed = std::stod(sp);
+                if (!(speed >= 0.0) || speed > 100.0) return false;
+                auto* rq = new ReplayStart{mid, speed};
+                *userdata = rq;
             } catch (...) { return false; }
             return true;
         })
 
         .onopen([state, replay_map_mtx, replay_map](crow::websocket::connection& conn) {
-            long long mid = static_cast<long long>(
-                reinterpret_cast<intptr_t>(conn.userdata()));
+            std::unique_ptr<ReplayStart> rq(static_cast<ReplayStart*>(conn.userdata()));
+            conn.userdata(nullptr);
+            if (!rq) return;
+            long long mid = rq->mission_id;
+            std::optional<double> speed;
+            if (rq->speed > 0.0) speed = rq->speed;
 
             auto ctx = std::make_shared<ReplayCtx>();
             { std::lock_guard<std::mutex> lk(*replay_map_mtx);
               (*replay_map)[&conn] = ctx; }
 
             auto* cp = &conn;
-            std::thread([cp, state, mid, ctx]() {
+            std::thread([cp, state, mid, speed, ctx]() {
                 state->storage.replay(mid,
                     [cp, ctx](const json& m) -> bool {
                         std::lock_guard<std::mutex> lk(ctx->mtx);
                         if (!ctx->alive) return false;
                         try { cp->send_text(m.dump()); return true; }
                         catch (...) { ctx->alive = false; return false; }
-                    }, 1.0, 2.0);
+                    }, speed, 2.0);
                 std::lock_guard<std::mutex> lk(ctx->mtx);
                 if (ctx->alive) {
                     json done = {{"type","replay_done"},{"mission_id",mid}};
                     try { cp->send_text(done.dump()); } catch (...) {}
-                    try { cp->close("done"); } catch (...) {}
+                    try { cp->close(close_payload(1000, "done")); } catch (...) {}
                 }
             }).detach();
         })
@@ -710,8 +728,52 @@ void run_server(const Config& cfg) {
 }  // namespace sheriff
 
 
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>   // CommandLineToArgvW
+
+// Windows gives argv in the local code page (e.g. Turkish cp1254), but SQLite wants UTF-8 file names.
+// A database path like C:\Users\ELİF\... would then not open. Read the arguments again as UTF-8.
+static std::string to_utf8(const wchar_t* w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    std::string out(n > 0 ? n - 1 : 0, '\0');
+    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+static std::vector<std::string> utf8_args() {
+    std::vector<std::string> out;
+    int n = 0;
+    LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n);
+    for (int i = 0; w && i < n; ++i) out.push_back(to_utf8(w[i]));
+    if (w) LocalFree(w);
+    return out;
+}
+
+static std::optional<std::string> env_utf8(const wchar_t* name) {
+    const wchar_t* v = _wgetenv(name);
+    if (!v) return std::nullopt;
+    return to_utf8(v);
+}
+#else
+static std::optional<std::string> env_utf8(const char* name) {
+    const char* v = std::getenv(name);
+    if (!v) return std::nullopt;
+    return std::string(v);
+}
+#endif
+
 int main(int argc, char* argv[]) {
     sheriff::Config cfg;
+#ifdef _WIN32
+    std::vector<std::string> args = utf8_args();
+    std::vector<char*> arg_ptrs;
+    for (auto& a : args) arg_ptrs.push_back(a.data());
+    if (!arg_ptrs.empty()) { argc = static_cast<int>(arg_ptrs.size()); argv = arg_ptrs.data(); }
+#define SHERIFF_ENV(name) env_utf8(L##name)
+#else
+#define SHERIFF_ENV(name) env_utf8(name)
+#endif
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -719,21 +781,34 @@ int main(int argc, char* argv[]) {
         else if (arg == "--key"      && i+1 < argc) cfg.access_key = argv[++i];
         else if (arg == "--throttle" && i+1 < argc) cfg.ui_throttle_every = std::max(1, std::stoi(argv[++i]));
         else if (arg == "--db"       && i+1 < argc) cfg.db_path = argv[++i];
+        // timing options (the tests use shorter times so they run fast)
+        else if (arg == "--link-timeout"  && i+1 < argc) cfg.link_timeout_s  = std::stod(argv[++i]);
+        else if (arg == "--link-check"    && i+1 < argc) cfg.link_check_s    = std::stod(argv[++i]);
+        else if (arg == "--ping-interval" && i+1 < argc) cfg.ping_interval_s = std::stod(argv[++i]);
+        else if (arg == "--stop-retry"    && i+1 < argc) cfg.stop_retry_s    = std::stod(argv[++i]);
+        else if (arg == "--ack-timeout"   && i+1 < argc) cfg.ack_timeout_s   = std::stod(argv[++i]);
         else if (arg == "-h" || arg == "--help") {
             std::cout << "sheriff_server [--port N] [--key K] [--throttle N] [--db PATH]\n"
+                      << "               [--link-timeout S] [--link-check S] [--ping-interval S]\n"
+                      << "               [--stop-retry S] [--ack-timeout S]\n"
                       << "Env: SHERIFF_KEY, SHERIFF_DB\n";
             return 0;
         }
     }
 
     if (cfg.access_key.empty()) {
-        const char* ek = std::getenv("SHERIFF_KEY");
-        if (ek) cfg.access_key = ek;
+        if (auto ek = SHERIFF_ENV("SHERIFF_KEY")) cfg.access_key = *ek;
     }
     if (cfg.db_path == "sheriff.db") {
-        const char* ed = std::getenv("SHERIFF_DB");
-        if (ed) cfg.db_path = ed;
+        if (auto ed = SHERIFF_ENV("SHERIFF_DB")) cfg.db_path = *ed;
     }
 
-    sheriff::run_server(cfg);
+    // an error at start (e.g. the database cannot be opened) is printed instead of a silent crash
+    try {
+        sheriff::run_server(cfg);
+    } catch (const std::exception& e) {
+        std::cerr << "sheriff_server error: " << e.what() << std::endl;
+        return 1;
+    }
+    return 0;
 }

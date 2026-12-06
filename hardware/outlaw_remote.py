@@ -1,12 +1,8 @@
-# OUTLAW uzaktan kumanda: W A S D ile surus, 1 2 3 hiz, SPACE acil durdurma (UDP, 20 Hz)
-# Calistirma: python outlaw_remote.py 10.235.155.151   (IP, OUTLAW'in seri monitorde yazdigi adres)
-
 import json
 import socket
-import sys
 import tkinter as tk
 
-OUTLAW_IP = sys.argv[1] if len(sys.argv) > 1 else "10.235.155.151"  # OUTLAW ESP32 IP adresi
+OUTLAW_IP = "outlaw.local"  # OUTLAW ESP32 IP adresini buraya yaz
 UDP_PORT = 8888
 
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

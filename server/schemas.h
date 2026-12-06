@@ -9,7 +9,7 @@ namespace sheriff {
 
 // ---------- limits ----------
 constexpr double PAN_LIMIT = 75.0;      // deg, camera can turn -75..+75
-constexpr double WHEEL_LIMIT = 1.0;     // proportional wheel value: -1 full reverse, 0 stop, +1 full forward
+constexpr double WHEEL_LIMIT = 100.0;   // wheel command in percent: -100 full reverse, 0 stop, +100 full forward
 constexpr int TOF_MAX = 2000;           // mm, longest ToF reading we accept
 constexpr double IMAGE_WIDTH = 640.0;   // px
 constexpr double BATTERY_MAX = 20.0;    // V
@@ -61,8 +61,8 @@ const std::vector<std::string> COMMAND_TYPES = {"COMMAND", "TUNE_PARAMS", "SERVO
    pan_deg      -75..75
    heading_err_deg?    -75..75
    target_heading_deg? -180..180
-   wheel_l, wheel_r    -1..1      proportional value Control gives each side
-   motors_m4    4 values, -1..1   what the ESP32 applies (FL, BL, FR, BR)
+   wheel_l, wheel_r    -100..100 %  wheel command Control gives each side
+   motors_m4    4 values, -100..100 %  what the ESP32 applies (FL, BL, FR, BR)
    tof          3 values, 0..2000 mm or null (left, front, right)
    battery_v    0..20
    wd           0 or 1            watchdog tripped

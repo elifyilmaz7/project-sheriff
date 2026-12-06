@@ -558,24 +558,19 @@ std::optional<json> VehicleLink::build_telemetry() {
             }
         }
 
-        // Proportional wheel values (-1..1); falls back to legacy keys if present
-        double raw_wl = opt_double(ctrl, "wheel_l")
-                            .value_or(opt_double(hw, "wheel_l")
-                                          .value_or(opt_double(ctrl, "vl_ref")
-                                                        .value_or(opt_double(hw, "vl").value_or(0.0))));
-        double raw_wr = opt_double(ctrl, "wheel_r")
-                            .value_or(opt_double(hw, "wheel_r")
-                                          .value_or(opt_double(ctrl, "vr_ref")
-                                                        .value_or(opt_double(hw, "vr").value_or(0.0))));
-        double wheel_l = round_dec(std::clamp(raw_wl, -WHEEL_LIMIT, WHEEL_LIMIT), 3);
-        double wheel_r = round_dec(std::clamp(raw_wr, -WHEEL_LIMIT, WHEEL_LIMIT), 3);
+        // Wheel commands in percent (-100..100) from Control, or from HW if Control has none.
+        // The old m/s keys (vl_ref, vr_ref, vl, vr) are not read any more: they are not percent.
+        double raw_wl = opt_double(ctrl, "wheel_l").value_or(opt_double(hw, "wheel_l").value_or(0.0));
+        double raw_wr = opt_double(ctrl, "wheel_r").value_or(opt_double(hw, "wheel_r").value_or(0.0));
+        double wheel_l = round_dec(std::clamp(raw_wl, -WHEEL_LIMIT, WHEEL_LIMIT), 1);
+        double wheel_r = round_dec(std::clamp(raw_wr, -WHEEL_LIMIT, WHEEL_LIMIT), 1);
 
         json motors_m4 = json::array();
         if (hw.contains("motors_m4") && hw.at("motors_m4").is_array()) {
             const json& raw_m4 = hw.at("motors_m4");
             for (size_t i = 0; i < raw_m4.size() && i < 4; ++i) {
                 double v = raw_m4.at(i).is_number() ? raw_m4.at(i).get<double>() : 0.0;
-                motors_m4.push_back(round_dec(std::clamp(v, -WHEEL_LIMIT, WHEEL_LIMIT), 3));
+                motors_m4.push_back(round_dec(std::clamp(v, -WHEEL_LIMIT, WHEEL_LIMIT), 1));
             }
             while (motors_m4.size() < 4) motors_m4.push_back(0.0);
         } else {

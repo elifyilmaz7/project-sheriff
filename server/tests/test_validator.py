@@ -17,8 +17,18 @@ EXE = SERVER / "build" / ("validator_cli.exe" if sys.platform == "win32" else "v
 
 @pytest.fixture(scope="session")
 def program():
-    if shutil.which("g++") is None:
-        pytest.fail("g++ not found: install it and add it to PATH")
+    # use the program built with CMake (cmake --build server/build) if it is there
+    import os
+    base = Path(os.environ.get("SHERIFF_BUILD_DIR") or SERVER / "build")
+    for folder in (base, base / "Release", base / "Debug"):
+        for name in ("validator_cli.exe", "validator_cli"):
+            if (folder / name).is_file():
+                return folder / name
+    have_json = any((SERVER / d / "nlohmann" / "json.hpp").is_file() for d in (".", "third_party"))
+    if shutil.which("g++") is None or not have_json:
+        pytest.fail("validator_cli is not built. From the repository root run:\n"
+                    "  cmake -S server -B server/build\n  cmake --build server/build --config Release",
+                    pytrace=False)
     EXE.parent.mkdir(exist_ok=True)
     # .h and .cpp files are in the server folder; json.hpp may be in third_party/
     includes = ["-I", str(SERVER)]

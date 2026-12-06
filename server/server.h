@@ -117,6 +117,12 @@ struct TrackedThread {
     std::shared_ptr<std::atomic<bool>> done;
 };
 
+// What /ws/replay asked for (passed from onaccept to onopen)
+struct ReplayStart {
+    long long mission_id = 0;
+    double speed = 1.0;   // 0 = no waiting
+};
+
 struct ReplayCtx {
     std::mutex mtx;
     bool alive = true;

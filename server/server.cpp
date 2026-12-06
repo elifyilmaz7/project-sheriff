@@ -263,6 +263,10 @@ void CommandHandler::send(const json& cmd_data) {
     std::string type = cmd_data.value("type", "");
     std::string action = cmd_data.value("action", "");
 
+    std::cout << "[CMD] sent " << type;
+    if (!action.empty()) std::cout << " " << action;
+    std::cout << " id=" << cmd_id << std::endl;
+
     if (type == "COMMAND" && action == "STOP")
         spawn_thread([this, cmd_id, cmd_data](auto done) { retry_stop(cmd_id, cmd_data, done); });
 
@@ -455,7 +459,11 @@ void run_server(const Config& cfg) {
             Result result;
             { std::lock_guard<std::mutex> lk(state->validator_mtx);
               result = state->validator.check_vehicle(data); }
-            if (!result.ok) return;
+            if (!result.ok) {
+                std::cout << "[VEHICLE] rejected: " << result.reason
+                          << " – " << result.detail << std::endl;
+                return;
+            }
 
             { std::lock_guard<std::mutex> lk(state->vehicle.mtx);
               state->vehicle.touch(); }

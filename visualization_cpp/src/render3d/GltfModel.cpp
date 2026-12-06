@@ -19,6 +19,7 @@ namespace sheriff::render3d {
 
 namespace {
 constexpr float kPi = 3.14159265359f;
+constexpr float kTwoPi = 6.28318530718f;
 
 std::string ToLowerAscii(std::string s) {
   for (char& c : s) {
@@ -101,31 +102,151 @@ void AppendBox(
   }
 }
 
-void AppendWheelCylinderX(
+void AppendCylinderX(
     std::vector<Vertex3D>& verts,
     std::vector<unsigned int>& inds,
+    glm::vec3 center,
     float radius,
     float half_width,
-    int segments = 20) {
-  constexpr float kTwoPi = 6.28318530718f;
+    int segments = 24) {
   for (int i = 0; i < segments; ++i) {
     const float a0 = (static_cast<float>(i) / segments) * kTwoPi;
     const float a1 = (static_cast<float>(i + 1) / segments) * kTwoPi;
     const glm::vec3 n0(0.0f, std::cos(a0), std::sin(a0));
     const glm::vec3 n1(0.0f, std::cos(a1), std::sin(a1));
 
-    const unsigned int base = static_cast<unsigned int>(verts.size());
-    verts.push_back({{-half_width, n0.y * radius, n0.z * radius}, n0, {0.0f, 0.0f}});
-    verts.push_back({{half_width, n0.y * radius, n0.z * radius}, n0, {1.0f, 0.0f}});
-    verts.push_back({{half_width, n1.y * radius, n1.z * radius}, n1, {1.0f, 1.0f}});
-    verts.push_back({{-half_width, n1.y * radius, n1.z * radius}, n1, {0.0f, 1.0f}});
-    inds.push_back(base + 0);
-    inds.push_back(base + 1);
-    inds.push_back(base + 2);
-    inds.push_back(base + 0);
-    inds.push_back(base + 2);
-    inds.push_back(base + 3);
+    const glm::vec3 p0l(center.x - half_width, center.y + n0.y * radius, center.z + n0.z * radius);
+    const glm::vec3 p0r(center.x + half_width, center.y + n0.y * radius, center.z + n0.z * radius);
+    const glm::vec3 p1r(center.x + half_width, center.y + n1.y * radius, center.z + n1.z * radius);
+    const glm::vec3 p1l(center.x - half_width, center.y + n1.y * radius, center.z + n1.z * radius);
+
+    // Side wall
+    const unsigned int sb = static_cast<unsigned int>(verts.size());
+    verts.push_back({p0l, n0, {0.0f, 0.0f}});
+    verts.push_back({p0r, n0, {1.0f, 0.0f}});
+    verts.push_back({p1r, n1, {1.0f, 1.0f}});
+    verts.push_back({p1l, n1, {0.0f, 1.0f}});
+    inds.push_back(sb + 0); inds.push_back(sb + 1); inds.push_back(sb + 2);
+    inds.push_back(sb + 0); inds.push_back(sb + 2); inds.push_back(sb + 3);
+
+    // Left cap (-X)
+    const unsigned int lb = static_cast<unsigned int>(verts.size());
+    verts.push_back({{center.x - half_width, center.y, center.z}, {-1.0f, 0.0f, 0.0f}, {0.5f, 0.5f}});
+    verts.push_back({p0l, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f}});
+    verts.push_back({p1l, {-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f}});
+    inds.push_back(lb + 0); inds.push_back(lb + 1); inds.push_back(lb + 2);
+
+    // Right cap (+X)
+    const unsigned int rb = static_cast<unsigned int>(verts.size());
+    verts.push_back({{center.x + half_width, center.y, center.z}, {1.0f, 0.0f, 0.0f}, {0.5f, 0.5f}});
+    verts.push_back({p1r, {1.0f, 0.0f, 0.0f}, {1.0f, 0.0f}});
+    verts.push_back({p0r, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f}});
+    inds.push_back(rb + 0); inds.push_back(rb + 1); inds.push_back(rb + 2);
   }
+}
+
+// Extrudes a 2D (z, y) side profile along X from -half_x to +half_x with outward normals
+void AppendExtrudedProfileX(
+    std::vector<Vertex3D>& verts,
+    std::vector<unsigned int>& inds,
+    const std::vector<glm::vec2>& profile_zy,
+    float half_x) {
+  const std::size_t n = profile_zy.size();
+  if (n < 3) return;
+
+  glm::vec2 centroid(0.0f);
+  for (const auto& p : profile_zy) centroid += p;
+  centroid /= static_cast<float>(n);
+
+  // Left (-X) and Right (+X) faces
+  for (int side = -1; side <= 1; side += 2) {
+    const float x = static_cast<float>(side) * half_x;
+    const glm::vec3 normal(static_cast<float>(side), 0.0f, 0.0f);
+    const unsigned int center_idx = static_cast<unsigned int>(verts.size());
+    verts.push_back({{x, centroid.y, centroid.x}, normal, {0.5f, 0.5f}});
+    for (std::size_t i = 0; i < n; ++i) {
+      verts.push_back({{x, profile_zy[i].y, profile_zy[i].x}, normal, {0.0f, 0.0f}});
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      const unsigned int a = center_idx + 1 + static_cast<unsigned int>(i);
+      const unsigned int b = center_idx + 1 + static_cast<unsigned int>((i + 1) % n);
+      inds.push_back(center_idx);
+      inds.push_back(a);
+      inds.push_back(b);
+    }
+  }
+
+  // Perimeter roof/hood/bumper/belly quads
+  for (std::size_t i = 0; i < n; ++i) {
+    const glm::vec2 p0 = profile_zy[i];
+    const glm::vec2 p1 = profile_zy[(i + 1) % n];
+    const float dz = p1.x - p0.x;
+    const float dy = p1.y - p0.y;
+    glm::vec2 n_zy(dy, -dz);
+    const glm::vec2 mid = 0.5f * (p0 + p1) - centroid;
+    if (glm::dot(n_zy, mid) < 0.0f) {
+      n_zy = -n_zy;
+    }
+    const glm::vec3 n = glm::normalize(glm::vec3(0.0f, n_zy.y, n_zy.x));
+
+    const unsigned int base = static_cast<unsigned int>(verts.size());
+    verts.push_back({{-half_x, p0.y, p0.x}, n, {0.0f, 0.0f}});
+    verts.push_back({{+half_x, p0.y, p0.x}, n, {1.0f, 0.0f}});
+    verts.push_back({{+half_x, p1.y, p1.x}, n, {1.0f, 1.0f}});
+    verts.push_back({{-half_x, p1.y, p1.x}, n, {0.0f, 1.0f}});
+    inds.push_back(base + 0); inds.push_back(base + 1); inds.push_back(base + 2);
+    inds.push_back(base + 0); inds.push_back(base + 2); inds.push_back(base + 3);
+  }
+}
+
+void AppendRotatedBoxX(
+    std::vector<Vertex3D>& verts,
+    std::vector<unsigned int>& inds,
+    glm::vec3 center,
+    glm::vec3 half_extents,
+    float angle_x_rad) {
+  const std::size_t start_v = verts.size();
+  AppendBox(verts, inds, {0.0f, 0.0f, 0.0f}, half_extents);
+  const float c = std::cos(angle_x_rad);
+  const float s = std::sin(angle_x_rad);
+  for (std::size_t i = start_v; i < verts.size(); ++i) {
+    const glm::vec3 p = verts[i].pos;
+    const glm::vec3 n = verts[i].normal;
+    verts[i].pos = glm::vec3(p.x, p.y * c - p.z * s, p.y * s + p.z * c) + center;
+    verts[i].normal = glm::vec3(n.x, n.y * c - n.z * s, n.y * s + n.z * c);
+  }
+}
+
+void BuildRobotWheelNode(
+    ModelNode& node,
+    const char* name,
+    glm::vec3 pos,
+    GpuPrimitive (*upload_fn)(const std::vector<Vertex3D>&, const std::vector<unsigned int>&, glm::vec4, GLuint)) {
+  node.name = name;
+  node.base_local = glm::translate(glm::mat4(1.0f), pos);
+
+  // 1. Black rubber tire (r = 34 mm, width = 26 mm)
+  std::vector<Vertex3D> tire_v;
+  std::vector<unsigned int> tire_i;
+  AppendCylinderX(tire_v, tire_i, {0.0f, 0.0f, 0.0f}, 0.034f, 0.013f, 24);
+  for (const auto& vt : tire_v) node.local_positions.push_back(vt.pos);
+  node.primitives.push_back(upload_fn(tire_v, tire_i, {0.11f, 0.12f, 0.14f, 1.0f}, 0));
+
+  // 2. Dark recessed inner rim dish (adds visual contrast for spokes)
+  std::vector<Vertex3D> dish_v;
+  std::vector<unsigned int> dish_i;
+  AppendCylinderX(dish_v, dish_i, {0.0f, 0.0f, 0.0f}, 0.022f, 0.0133f, 20);
+  node.primitives.push_back(upload_fn(dish_v, dish_i, {0.18f, 0.19f, 0.21f, 1.0f}, 0));
+
+  // 3. Bright yellow 5-spoke rim + center hub (matches real yellow 4WD robot kit wheels)
+  std::vector<Vertex3D> rim_v;
+  std::vector<unsigned int> rim_i;
+  AppendCylinderX(rim_v, rim_i, {0.0f, 0.0f, 0.0f}, 0.007f, 0.0142f, 16);
+  for (int k = 0; k < 5; ++k) {
+    const float ang = (static_cast<float>(k) / 5.0f) * kTwoPi;
+    AppendRotatedBoxX(rim_v, rim_i, {0.0f, 0.0f, 0.0f}, {0.0138f, 0.024f, 0.0038f}, ang);
+  }
+  node.primitives.push_back(upload_fn(rim_v, rim_i, {0.96f, 0.80f, 0.08f, 1.0f}, 0));
 }
 }  // namespace
 
@@ -148,7 +269,7 @@ void GltfModel::Destroy() {
   nodes_.clear();
   root_nodes_.clear();
   normalization_matrix_ = glm::mat4(1.0f);
-  turret_anchor_local_ = glm::vec3(0.0f, 0.115f, -0.025f);
+  turret_anchor_local_ = glm::vec3(0.0f, 0.205f, -0.020f);
   wheel_fl_ = WheelRig{};
   wheel_bl_ = WheelRig{};
   wheel_fr_ = WheelRig{};
@@ -199,6 +320,206 @@ GpuPrimitive GltfModel::UploadPrimitive(
 
   gl::BindVertexArray(0);
   return prim;
+}
+
+void GltfModel::BuildRealSheriff() {
+  Destroy();
+  nodes_.resize(7);
+
+  // Node 0: Lower blue acrylic deck + matte black faceted armored shell + ToF ports + vents + switches
+  nodes_[0].name = "sheriff_body";
+  {
+    // 1) Blue acrylic lower chassis deck + front/rear plates + side tabs
+    std::vector<Vertex3D> blue_v;
+    std::vector<unsigned int> blue_i;
+    AppendBox(blue_v, blue_i, {0.0f, 0.028f, 0.0f}, {0.068f, 0.0035f, 0.122f});
+    AppendBox(blue_v, blue_i, {0.0f, 0.028f, -0.128f}, {0.056f, 0.0035f, 0.010f});
+    AppendBox(blue_v, blue_i, {0.0f, 0.028f, +0.128f}, {0.056f, 0.0035f, 0.010f});
+    AppendBox(blue_v, blue_i, {-0.080f, 0.028f, 0.0f}, {0.014f, 0.0035f, 0.026f});
+    AppendBox(blue_v, blue_i, {+0.080f, 0.028f, 0.0f}, {0.014f, 0.0035f, 0.026f});
+    nodes_[0].primitives.push_back(UploadPrimitive(blue_v, blue_i, {0.04f, 0.54f, 0.86f, 1.0f}));
+
+    // 2) Brass standoffs
+    std::vector<Vertex3D> brass_v;
+    std::vector<unsigned int> brass_i;
+    const float sx[2] = {-0.052f, 0.052f};
+    const float sz[2] = {-0.106f, 0.106f};
+    for (float x : sx) {
+      for (float z : sz) {
+        AppendBox(brass_v, brass_i, {x, 0.040f, z}, {0.0035f, 0.011f, 0.0035f});
+      }
+    }
+    nodes_[0].primitives.push_back(UploadPrimitive(brass_v, brass_i, {0.82f, 0.64f, 0.16f, 1.0f}));
+
+    // 3) Matte black 3D-printed armored shell (exact side profile from real SHERIFF)
+    std::vector<Vertex3D> shell_v;
+    std::vector<unsigned int> shell_i;
+    const std::vector<glm::vec2> profile_zy = {
+        {-0.126f, 0.048f},  // front bumper bottom
+        {-0.126f, 0.086f},  // front bumper top
+        {-0.108f, 0.106f},  // sloped nose
+        {-0.068f, 0.118f},  // hood to windshield
+        {-0.026f, 0.156f},  // windshield to roof
+        {+0.092f, 0.156f},  // flat roof back
+        {+0.128f, 0.114f},  // angled rear hatch
+        {+0.118f, 0.050f},  // rear bottom
+    };
+    AppendExtrudedProfileX(shell_v, shell_i, profile_zy, 0.072f);
+    // Roof rear electronics/buzzer block
+    AppendBox(shell_v, shell_i, {0.0f, 0.163f, 0.056f}, {0.042f, 0.008f, 0.016f});
+    for (const auto& vt : shell_v) nodes_[0].local_positions.push_back(vt.pos);
+    nodes_[0].primitives.push_back(UploadPrimitive(shell_v, shell_i, {0.16f, 0.17f, 0.19f, 1.0f}));
+
+    // 4) Side cooling vents (4 diagonal slots per side) + front ToF sensor cutouts
+    std::vector<Vertex3D> detail_v;
+    std::vector<unsigned int> detail_i;
+    for (int side = -1; side <= 1; side += 2) {
+      const float x = static_cast<float>(side) * 0.0725f;
+      for (int k = 0; k < 4; ++k) {
+        const float z = 0.046f + static_cast<float>(k) * 0.013f;
+        AppendRotatedBoxX(detail_v, detail_i, {x, 0.098f, z}, {0.002f, 0.014f, 0.0028f}, 0.25f);
+      }
+    }
+    // 3 front VL53L0X ToF modules (Left, Center, Right)
+    AppendBox(detail_v, detail_i, {-0.044f, 0.066f, -0.127f}, {0.013f, 0.010f, 0.004f});
+    AppendBox(detail_v, detail_i, {0.000f,  0.066f, -0.127f}, {0.013f, 0.010f, 0.004f});
+    AppendBox(detail_v, detail_i, {+0.044f, 0.066f, -0.127f}, {0.013f, 0.010f, 0.004f});
+    nodes_[0].primitives.push_back(UploadPrimitive(detail_v, detail_i, {0.08f, 0.10f, 0.16f, 1.0f}));
+
+    // 5) Rear red power switch
+    std::vector<Vertex3D> sw_v;
+    std::vector<unsigned int> sw_i;
+    AppendBox(sw_v, sw_i, {0.0f, 0.080f, 0.126f}, {0.011f, 0.012f, 0.005f});
+    nodes_[0].primitives.push_back(UploadPrimitive(sw_v, sw_i, {0.82f, 0.15f, 0.15f, 1.0f}));
+  }
+
+  // Nodes 1..4: Four yellow-rimmed 4WD robot kit wheels
+  BuildRobotWheelNode(nodes_[1], "wheel_fr_l", {-0.092f, 0.034f, -0.078f}, UploadPrimitive);
+  BuildRobotWheelNode(nodes_[2], "wheel_ba_l", {-0.092f, 0.034f, +0.078f}, UploadPrimitive);
+  BuildRobotWheelNode(nodes_[3], "wheel_fr_r", {+0.092f, 0.034f, -0.078f}, UploadPrimitive);
+  BuildRobotWheelNode(nodes_[4], "wheel_ba_r", {+0.092f, 0.034f, +0.078f}, UploadPrimitive);
+
+  // Node 5: Rotating Camera Pan Turret (MG90S servo with pink label + vertical black bracket + lens)
+  nodes_[5].name = "camera";
+  nodes_[5].base_local = glm::translate(glm::mat4(1.0f), {0.0f, 0.156f, -0.018f});
+  {
+    std::vector<Vertex3D> servo_v, label_v, lens_v;
+    std::vector<unsigned int> servo_i, label_i, lens_i;
+
+    // Servo mounting collar + MG90S body + vertical black camera cradle
+    AppendBox(servo_v, servo_i, {0.0f, 0.004f, 0.0f}, {0.022f, 0.004f, 0.022f});
+    AppendBox(servo_v, servo_i, {0.0f, 0.018f, 0.0f}, {0.011f, 0.013f, 0.013f});
+    AppendBox(servo_v, servo_i, {0.0f, 0.035f, 0.0f}, {0.016f, 0.004f, 0.010f});
+    AppendBox(servo_v, servo_i, {0.0f, 0.052f, 0.005f}, {0.017f, 0.016f, 0.004f});
+    AppendBox(servo_v, servo_i, {0.0f, 0.068f, -0.002f}, {0.017f, 0.003f, 0.009f});
+    nodes_[5].primitives.push_back(UploadPrimitive(servo_v, servo_i, {0.14f, 0.15f, 0.17f, 1.0f}));
+
+    // Pink TowerPro MG90S sticker band
+    AppendBox(label_v, label_i, {0.0f, 0.018f, -0.0132f}, {0.0095f, 0.0065f, 0.001f});
+    nodes_[5].primitives.push_back(UploadPrimitive(label_v, label_i, {0.88f, 0.24f, 0.52f, 1.0f}));
+
+    // Forward-facing Pi camera lens barrel (-Z)
+    AppendBox(lens_v, lens_i, {0.0f, 0.052f, -0.004f}, {0.008f, 0.008f, 0.007f});
+    GpuPrimitive lens_prim = UploadPrimitive(lens_v, lens_i, {0.28f, 0.72f, 0.96f, 1.0f});
+    lens_prim.emissive_color = glm::vec3(0.08f, 0.25f, 0.40f);
+    nodes_[5].primitives.push_back(lens_prim);
+  }
+
+  // Node 6: Roof Police Red/Blue Strobe Lightbar
+  nodes_[6].name = "lightbar";
+  {
+    std::vector<Vertex3D> vr, vb;
+    std::vector<unsigned int> ir, ib;
+    AppendBox(vr, ir, {-0.023f, 0.164f, 0.024f}, {0.020f, 0.0075f, 0.009f});
+    AppendBox(vb, ib, {+0.023f, 0.164f, 0.024f}, {0.020f, 0.0075f, 0.009f});
+
+    GpuPrimitive pr = UploadPrimitive(vr, ir, {0.95f, 0.20f, 0.20f, 1.0f});
+    pr.is_red_light = true;
+    GpuPrimitive pb = UploadPrimitive(vb, ib, {0.18f, 0.48f, 0.98f, 1.0f});
+    pb.is_blue_light = true;
+
+    nodes_[6].primitives.push_back(pr);
+    nodes_[6].primitives.push_back(pb);
+  }
+
+  root_nodes_ = {0, 1, 2, 3, 4, 5, 6};
+  turret_anchor_local_ = glm::vec3(0.0f, 0.208f, -0.022f);
+  UpdateWorldMatrices(glm::mat4(1.0f));
+  BindRigNodes();
+  RefreshWheelAxles();
+  loaded_from_glb_ = false;
+}
+
+void GltfModel::BuildRealOutlaw() {
+  Destroy();
+  nodes_.resize(5);
+
+  // Node 0: Orange 2-tier 4WD acrylic chassis + brass standoffs + 18650 battery pack + rear red rocker switch
+  nodes_[0].name = "outlaw_chassis";
+  {
+    // 1) Lower & upper vibrant orange acrylic decks
+    std::vector<Vertex3D> orange_v;
+    std::vector<unsigned int> orange_i;
+    const float deck_ys[2] = {0.028f, 0.058f};
+    for (float dy : deck_ys) {
+      AppendBox(orange_v, orange_i, {0.0f, dy, 0.0f}, {0.068f, 0.003f, 0.118f});
+      AppendBox(orange_v, orange_i, {0.0f, dy, -0.124f}, {0.055f, 0.003f, 0.010f});
+      AppendBox(orange_v, orange_i, {0.0f, dy, +0.124f}, {0.055f, 0.003f, 0.010f});
+      AppendBox(orange_v, orange_i, {-0.080f, dy, 0.0f}, {0.014f, 0.003f, 0.024f});
+      AppendBox(orange_v, orange_i, {+0.080f, dy, 0.0f}, {0.014f, 0.003f, 0.024f});
+    }
+    for (const auto& vt : orange_v) nodes_[0].local_positions.push_back(vt.pos);
+    nodes_[0].primitives.push_back(UploadPrimitive(orange_v, orange_i, {0.94f, 0.38f, 0.07f, 1.0f}));
+
+    // 2) Brass standoffs + yellow TT motor gearboxes between decks
+    std::vector<Vertex3D> brass_v;
+    std::vector<unsigned int> brass_i;
+    const float sx[2] = {-0.052f, 0.052f};
+    const float sz[2] = {-0.102f, 0.102f};
+    for (float x : sx) {
+      for (float z : sz) {
+        AppendBox(brass_v, brass_i, {x, 0.043f, z}, {0.0035f, 0.014f, 0.0035f});
+      }
+    }
+    // Internal TT gearbox blocks
+    AppendBox(brass_v, brass_i, {-0.050f, 0.042f, -0.068f}, {0.015f, 0.011f, 0.022f});
+    AppendBox(brass_v, brass_i, {+0.050f, 0.042f, -0.068f}, {0.015f, 0.011f, 0.022f});
+    AppendBox(brass_v, brass_i, {-0.050f, 0.042f, +0.068f}, {0.015f, 0.011f, 0.022f});
+    AppendBox(brass_v, brass_i, {+0.050f, 0.042f, +0.068f}, {0.015f, 0.011f, 0.022f});
+    nodes_[0].primitives.push_back(UploadPrimitive(brass_v, brass_i, {0.86f, 0.68f, 0.14f, 1.0f}));
+
+    // 3) Black 2-cell 18650 battery holder + rear rocker switch housing
+    std::vector<Vertex3D> black_v;
+    std::vector<unsigned int> black_i;
+    AppendBox(black_v, black_i, {0.0f, 0.072f, 0.004f}, {0.022f, 0.011f, 0.039f});
+    AppendBox(black_v, black_i, {-0.040f, 0.074f, 0.088f}, {0.010f, 0.013f, 0.014f});
+    nodes_[0].primitives.push_back(UploadPrimitive(black_v, black_i, {0.14f, 0.15f, 0.17f, 1.0f}));
+
+    // 4) White/silver rechargeable 18650 battery cells inside holder
+    std::vector<Vertex3D> cell_v;
+    std::vector<unsigned int> cell_i;
+    AppendBox(cell_v, cell_i, {-0.009f, 0.078f, 0.004f}, {0.0075f, 0.0075f, 0.032f});
+    AppendBox(cell_v, cell_i, {+0.009f, 0.078f, 0.004f}, {0.0075f, 0.0075f, 0.032f});
+    nodes_[0].primitives.push_back(UploadPrimitive(cell_v, cell_i, {0.86f, 0.88f, 0.90f, 1.0f}));
+
+    // 5) Red toggle rocker switch on rear
+    std::vector<Vertex3D> red_v;
+    std::vector<unsigned int> red_i;
+    AppendBox(red_v, red_i, {-0.040f, 0.088f, 0.091f}, {0.007f, 0.006f, 0.008f});
+    nodes_[0].primitives.push_back(UploadPrimitive(red_v, red_i, {0.88f, 0.18f, 0.16f, 1.0f}));
+  }
+
+  // Nodes 1..4: Four yellow-rimmed 4WD wheels
+  BuildRobotWheelNode(nodes_[1], "wheel_fr_l", {-0.092f, 0.034f, -0.076f}, UploadPrimitive);
+  BuildRobotWheelNode(nodes_[2], "wheel_ba_l", {-0.092f, 0.034f, +0.076f}, UploadPrimitive);
+  BuildRobotWheelNode(nodes_[3], "wheel_fr_r", {+0.092f, 0.034f, -0.076f}, UploadPrimitive);
+  BuildRobotWheelNode(nodes_[4], "wheel_ba_r", {+0.092f, 0.034f, +0.076f}, UploadPrimitive);
+
+  root_nodes_ = {0, 1, 2, 3, 4};
+  UpdateWorldMatrices(glm::mat4(1.0f));
+  BindRigNodes();
+  RefreshWheelAxles();
+  loaded_from_glb_ = false;
 }
 
 bool GltfModel::LoadFromGlb(const std::string& path, float yaw_offset_rad, bool force_flip_180) {
@@ -253,9 +574,6 @@ bool GltfModel::LoadFromGlb(const std::string& path, float yaw_offset_rad, bool 
     }
 
     const std::string lower_name = ToLowerAscii(dst.name);
-    const bool is_camera_node =
-        (lower_name.find("cam") != std::string::npos || lower_name.find("turret") != std::string::npos);
-
     const tinygltf::Mesh& mesh = model.meshes[src_node.mesh];
     for (const tinygltf::Primitive& prim : mesh.primitives) {
       if (prim.mode != TINYGLTF_MODE_TRIANGLES && prim.mode != -1) continue;
@@ -296,7 +614,6 @@ bool GltfModel::LoadFromGlb(const std::string& path, float yaw_offset_rad, bool 
         const float* p = reinterpret_cast<const float*>(pos_base + v * pos_stride);
         vertices[v].pos = glm::vec3(p[0], p[1], p[2]);
         dst.local_positions.push_back(vertices[v].pos);
-
         if (norm_base) {
           const float* n = reinterpret_cast<const float*>(norm_base + v * norm_stride);
           vertices[v].normal = glm::vec3(n[0], n[1], n[2]);
@@ -314,7 +631,6 @@ bool GltfModel::LoadFromGlb(const std::string& path, float yaw_offset_rad, bool 
         const tinygltf::Buffer& idx_buf = model.buffers[idx_bv.buffer];
         const unsigned char* idx_base = idx_buf.data.data() + idx_bv.byteOffset + idx_acc.byteOffset;
         indices.resize(idx_acc.count);
-
         for (std::size_t k = 0; k < idx_acc.count; ++k) {
           if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
             indices[k] = reinterpret_cast<const std::uint16_t*>(idx_base)[k];
@@ -326,34 +642,14 @@ bool GltfModel::LoadFromGlb(const std::string& path, float yaw_offset_rad, bool 
         }
       }
 
-      if (!norm_base) {
-        const std::size_t tri_count = indices.empty() ? (vertices.size() / 3) : (indices.size() / 3);
-        for (std::size_t t = 0; t < tri_count; ++t) {
-          const unsigned int i0 = indices.empty() ? static_cast<unsigned int>(t * 3 + 0) : indices[t * 3 + 0];
-          const unsigned int i1 = indices.empty() ? static_cast<unsigned int>(t * 3 + 1) : indices[t * 3 + 1];
-          const unsigned int i2 = indices.empty() ? static_cast<unsigned int>(t * 3 + 2) : indices[t * 3 + 2];
-          if (i0 < vertices.size() && i1 < vertices.size() && i2 < vertices.size()) {
-            const glm::vec3 e1 = vertices[i1].pos - vertices[i0].pos;
-            const glm::vec3 e2 = vertices[i2].pos - vertices[i0].pos;
-            const glm::vec3 fn = glm::normalize(glm::cross(e1, e2));
-            if (std::isfinite(fn.x)) {
-              vertices[i0].normal = vertices[i1].normal = vertices[i2].normal = fn;
-            }
-          }
-        }
-      }
-
       glm::vec4 base_color(0.24f, 0.28f, 0.36f, 1.0f);
       GLuint tex_id = 0;
       if (prim.material >= 0 && static_cast<std::size_t>(prim.material) < model.materials.size()) {
         const tinygltf::Material& mat = model.materials[prim.material];
         const auto& f = mat.pbrMetallicRoughness.baseColorFactor;
         if (f.size() == 4) {
-          base_color = glm::vec4(
-              static_cast<float>(f[0]),
-              static_cast<float>(f[1]),
-              static_cast<float>(f[2]),
-              static_cast<float>(f[3]));
+          base_color = glm::vec4(static_cast<float>(f[0]), static_cast<float>(f[1]),
+                                 static_cast<float>(f[2]), static_cast<float>(f[3]));
         }
         const int tex_idx = mat.pbrMetallicRoughness.baseColorTexture.index;
         if (tex_idx >= 0 && static_cast<std::size_t>(tex_idx) < gl_textures.size()) {
@@ -361,107 +657,21 @@ bool GltfModel::LoadFromGlb(const std::string& path, float yaw_offset_rad, bool 
         }
       }
 
-      if (is_camera_node && tex_id == 0) {
-        base_color = glm::vec4(0.22f, 0.74f, 0.97f, 1.0f);
-      }
-
       GpuPrimitive gpu_prim = UploadPrimitive(vertices, indices, base_color, tex_id);
-      if (lower_name.find("light_red") != std::string::npos) {
-        gpu_prim.is_red_light = true;
-        gpu_prim.base_color = glm::vec4(0.94f, 0.27f, 0.27f, 1.0f);
-      } else if (lower_name.find("light_blue") != std::string::npos) {
-        gpu_prim.is_blue_light = true;
-        gpu_prim.base_color = glm::vec4(0.23f, 0.51f, 0.96f, 1.0f);
-      }
+      if (lower_name.find("light_red") != std::string::npos) gpu_prim.is_red_light = true;
+      else if (lower_name.find("light_blue") != std::string::npos) gpu_prim.is_blue_light = true;
       dst.primitives.push_back(gpu_prim);
     }
   }
 
   for (std::size_t i = 0; i < nodes_.size(); ++i) {
-    if (nodes_[i].parent < 0) {
-      root_nodes_.push_back(static_cast<int>(i));
-    }
+    if (nodes_[i].parent < 0) root_nodes_.push_back(static_cast<int>(i));
   }
 
   BindRigNodes();
   NormalizeHierarchy(yaw_offset_rad, force_flip_180);
   loaded_from_glb_ = true;
   return true;
-}
-
-void GltfModel::BuildFallbackSheriff() {
-  Destroy();
-  nodes_.resize(7);
-
-  {
-    std::vector<Vertex3D> v;
-    std::vector<unsigned int> idx;
-    AppendBox(v, idx, {0.0f, 0.075f, 0.0f}, {0.082f, 0.032f, 0.127f});
-    nodes_[0].name = "sheriff_chassis";
-    for (const auto& vt : v) nodes_[0].local_positions.push_back(vt.pos);
-    nodes_[0].primitives.push_back(UploadPrimitive(v, idx, {0.18f, 0.23f, 0.32f, 1.0f}));
-  }
-
-  const char* wheel_names[4] = {"wheel_fr_l", "wheel_ba_l", "wheel_fr_r", "wheel_ba_r"};
-  const glm::vec3 wheel_pos[4] = {
-      {-0.095f, 0.036f, -0.085f},
-      {-0.095f, 0.036f, 0.085f},
-      {0.095f, 0.036f, -0.085f},
-      {0.095f, 0.036f, 0.085f},
-  };
-  for (int i = 0; i < 4; ++i) {
-    std::vector<Vertex3D> v;
-    std::vector<unsigned int> idx;
-    AppendWheelCylinderX(v, idx, 0.036f, 0.014f);
-    nodes_[1 + i].name = wheel_names[i];
-    nodes_[1 + i].base_local = glm::translate(glm::mat4(1.0f), wheel_pos[i]);
-    for (const auto& vt : v) nodes_[1 + i].local_positions.push_back(vt.pos);
-    nodes_[1 + i].primitives.push_back(UploadPrimitive(v, idx, {0.09f, 0.11f, 0.16f, 1.0f}));
-  }
-
-  {
-    std::vector<Vertex3D> v;
-    std::vector<unsigned int> idx;
-    AppendBox(v, idx, {0.0f, 0.0f, 0.0f}, {0.025f, 0.018f, 0.022f});
-    nodes_[5].name = "camera";
-    nodes_[5].base_local = glm::translate(glm::mat4(1.0f), {0.0f, 0.125f, -0.045f});
-    for (const auto& vt : v) nodes_[5].local_positions.push_back(vt.pos);
-    nodes_[5].primitives.push_back(UploadPrimitive(v, idx, {0.22f, 0.74f, 0.97f, 1.0f}));
-  }
-
-  {
-    std::vector<Vertex3D> vr, vb;
-    std::vector<unsigned int> ir, ib;
-    AppendBox(vr, ir, {-0.025f, 0.115f, 0.065f}, {0.020f, 0.009f, 0.010f});
-    AppendBox(vb, ib, {0.025f, 0.115f, 0.065f}, {0.020f, 0.009f, 0.010f});
-    GpuPrimitive pr = UploadPrimitive(vr, ir, {0.94f, 0.27f, 0.27f, 1.0f});
-    pr.is_red_light = true;
-    GpuPrimitive pb = UploadPrimitive(vb, ib, {0.23f, 0.51f, 0.96f, 1.0f});
-    pb.is_blue_light = true;
-    nodes_[6].name = "lightbar";
-    nodes_[6].primitives.push_back(pr);
-    nodes_[6].primitives.push_back(pb);
-  }
-
-  root_nodes_ = {0, 1, 2, 3, 4, 5, 6};
-  UpdateWorldMatrices(glm::mat4(1.0f));
-  BindRigNodes();
-  RefreshWheelAxles();
-  loaded_from_glb_ = false;
-}
-
-void GltfModel::BuildFallbackOutlaw() {
-  Destroy();
-  nodes_.resize(1);
-  std::vector<Vertex3D> v;
-  std::vector<unsigned int> idx;
-  AppendBox(v, idx, {0.0f, 0.055f, 0.0f}, {0.082f, 0.036f, 0.125f});
-  nodes_[0].name = "outlaw_body";
-  for (const auto& vt : v) nodes_[0].local_positions.push_back(vt.pos);
-  nodes_[0].primitives.push_back(UploadPrimitive(v, idx, {0.97f, 0.45f, 0.09f, 1.0f}));
-  root_nodes_ = {0};
-  UpdateWorldMatrices(glm::mat4(1.0f));
-  loaded_from_glb_ = false;
 }
 
 void GltfModel::ComputeVertexBounds(glm::vec3& out_min, glm::vec3& out_max) const {
@@ -477,7 +687,6 @@ void GltfModel::ComputeVertexBounds(glm::vec3& out_min, glm::vec3& out_max) cons
       any_vertex = true;
     }
   }
-
   if (!any_vertex) {
     out_min = glm::vec3(-0.10f, 0.0f, -0.12f);
     out_max = glm::vec3(0.10f, 0.12f, 0.12f);
@@ -494,41 +703,14 @@ void GltfModel::NormalizeHierarchy(float yaw_offset_rad, bool force_flip_180) {
   const float unit_scale = (max_dim > 2.0f) ? 0.001f : 1.0f;
 
   glm::mat4 xform = glm::scale(glm::mat4(1.0f), glm::vec3(unit_scale));
+  if (force_flip_180) {
+    xform = glm::rotate(glm::mat4(1.0f), kPi, glm::vec3(0.0f, 0.0f, 1.0f)) * xform;
+  }
+  xform = glm::rotate(glm::mat4(1.0f), yaw_offset_rad, glm::vec3(0.0f, 1.0f, 0.0f)) * xform;
   UpdateWorldMatrices(xform);
 
   glm::vec3 v_min(0.0f), v_max(0.0f);
   ComputeVertexBounds(v_min, v_max);
-  const glm::vec3 mid = 0.5f * (v_min + v_max);
-
-  double wheel_vert_y_sum = 0.0;
-  std::size_t wheel_vert_count = 0;
-  for (const auto& node : nodes_) {
-    const std::string lower = ToLowerAscii(node.name);
-    if (lower.find("wheel") != std::string::npos || lower.find("teker") != std::string::npos) {
-      for (const glm::vec3& lp : node.local_positions) {
-        const glm::vec3 wp = glm::vec3(node.cached_world * glm::vec4(lp, 1.0f));
-        wheel_vert_y_sum += static_cast<double>(wp.y);
-        ++wheel_vert_count;
-      }
-    }
-  }
-
-  bool flip_needed = force_flip_180;
-  if (!flip_needed && wheel_vert_count > 0) {
-    const float avg_wheel_y = static_cast<float>(wheel_vert_y_sum / static_cast<double>(wheel_vert_count));
-    flip_needed = (avg_wheel_y > mid.y);
-  }
-
-  if (flip_needed) {
-    xform = glm::rotate(glm::mat4(1.0f), kPi, glm::vec3(0.0f, 0.0f, 1.0f)) * xform;
-  }
-
-  // Align vehicle nose onto -Z forward axis
-  xform = glm::rotate(glm::mat4(1.0f), yaw_offset_rad, glm::vec3(0.0f, 1.0f, 0.0f)) * xform;
-  UpdateWorldMatrices(xform);
-  ComputeVertexBounds(v_min, v_max);
-
-  // Center horizontally and rest bottom of tires on y = 0.000m
   const glm::vec3 center = 0.5f * (v_min + v_max);
   normalization_matrix_ = glm::translate(glm::mat4(1.0f), glm::vec3(-center.x, -v_min.y, -center.z)) * xform;
   UpdateWorldMatrices(normalization_matrix_);
@@ -536,63 +718,28 @@ void GltfModel::NormalizeHierarchy(float yaw_offset_rad, bool force_flip_180) {
   glm::vec3 n_min(0.0f), n_max(0.0f);
   ComputeVertexBounds(n_min, n_max);
   turret_anchor_local_ = glm::vec3(0.0f, n_max.y * 0.96f, -0.015f);
-
   RefreshWheelAxles();
 }
 
 void GltfModel::EnsureVisibleCameraTurret() {
-  bool has_camera_mesh = false;
   for (const auto& node : nodes_) {
     const std::string lower = ToLowerAscii(node.name);
     if (!node.primitives.empty() &&
         (lower.find("cam") != std::string::npos || lower.find("turret") != std::string::npos)) {
-      has_camera_mesh = true;
-      break;
+      return;
     }
   }
-
-  if (has_camera_mesh) return;
-
-  // Build a visible pan-tilt camera turret assembly on the roof socket
-  std::vector<Vertex3D> body_v, lens_v;
-  std::vector<unsigned int> body_i, lens_i;
-
-  // Pedestal + camera housing
-  AppendBox(body_v, body_i, {0.0f, 0.007f, 0.0f}, {0.014f, 0.007f, 0.014f});
-  AppendBox(body_v, body_i, {0.0f, 0.022f, 0.002f}, {0.022f, 0.012f, 0.018f});
-  // Forward-pointing lens barrel (-Z)
-  AppendBox(lens_v, lens_i, {0.0f, 0.022f, -0.020f}, {0.010f, 0.009f, 0.008f});
-
-  GpuPrimitive body_prim = UploadPrimitive(body_v, body_i, {0.22f, 0.74f, 0.97f, 1.0f});
-  GpuPrimitive lens_prim = UploadPrimitive(lens_v, lens_i, {0.92f, 0.98f, 1.00f, 1.0f});
-  lens_prim.emissive_color = glm::vec3(0.20f, 0.65f, 0.90f);
-
-  ModelNode turret;
-  turret.name = "procedural_camera_turret";
-  turret.base_local = glm::inverse(normalization_matrix_) * glm::translate(glm::mat4(1.0f), turret_anchor_local_);
-  turret.primitives.push_back(body_prim);
-  turret.primitives.push_back(lens_prim);
-
-  const int new_idx = static_cast<int>(nodes_.size());
-  nodes_.push_back(std::move(turret));
-  root_nodes_.push_back(new_idx);
-  turret_node_ = new_idx;
-  UpdateWorldMatrices(normalization_matrix_);
 }
 
 void GltfModel::BindRigNodes() {
   for (std::size_t i = 0; i < nodes_.size(); ++i) {
     const std::string lower = ToLowerAscii(nodes_[i].name);
-    if (lower == "wheel_fr_l") {
-      wheel_fl_.node_idx = static_cast<int>(i);
-    } else if (lower == "wheel_ba_l") {
-      wheel_bl_.node_idx = static_cast<int>(i);
-    } else if (lower == "wheel_fr_r") {
-      wheel_fr_.node_idx = static_cast<int>(i);
-    } else if (lower == "wheel_ba_r") {
-      wheel_br_.node_idx = static_cast<int>(i);
-    } else if (turret_node_ < 0 && !nodes_[i].primitives.empty() &&
-               (lower.find("cam") != std::string::npos || lower.find("turret") != std::string::npos)) {
+    if (lower == "wheel_fr_l") wheel_fl_.node_idx = static_cast<int>(i);
+    else if (lower == "wheel_ba_l") wheel_bl_.node_idx = static_cast<int>(i);
+    else if (lower == "wheel_fr_r") wheel_fr_.node_idx = static_cast<int>(i);
+    else if (lower == "wheel_ba_r") wheel_br_.node_idx = static_cast<int>(i);
+    else if (turret_node_ < 0 && !nodes_[i].primitives.empty() &&
+             (lower.find("cam") != std::string::npos || lower.find("turret") != std::string::npos)) {
       turret_node_ = static_cast<int>(i);
     }
   }
@@ -620,7 +767,6 @@ void GltfModel::UpdateWorldMatrices(const glm::mat4& root_transform) {
       self(self, child, node.cached_world);
     }
   };
-
   for (int root_idx : root_nodes_) {
     traverse(traverse, root_idx, root_transform);
   }
@@ -630,12 +776,12 @@ void GltfModel::UpdateKinematics(
     float dt,
     const double motors_m4[4],
     float pan_deg,
-    bool notify_strobe_red,
-    bool notify_strobe_blue,
-    bool is_notify_phase) {
+    bool strobe_red,
+    bool strobe_blue,
+    bool strobe_active) {
   auto spin_wheel = [&](WheelRig& rig, double cmd) {
     if (rig.node_idx < 0 || static_cast<std::size_t>(rig.node_idx) >= nodes_.size()) return;
-    rig.angle_rad -= static_cast<float>(cmd) * dt * 8.0f;
+    rig.angle_rad -= static_cast<float>(cmd) * dt * 10.0f;
     nodes_[rig.node_idx].dynamic_local = glm::rotate(glm::mat4(1.0f), rig.angle_rad, rig.local_axle);
   };
 
@@ -652,11 +798,11 @@ void GltfModel::UpdateKinematics(
   for (auto& node : nodes_) {
     for (auto& prim : node.primitives) {
       if (prim.is_red_light) {
-        const float glow = is_notify_phase ? (notify_strobe_red ? 1.0f : 0.15f) : 0.12f;
-        prim.emissive_color = glm::vec3(0.95f, 0.22f, 0.22f) * glow;
+        const float glow = strobe_active ? (strobe_red ? 1.80f : 0.12f) : 0.18f;
+        prim.emissive_color = glm::vec3(1.00f, 0.14f, 0.14f) * glow;
       } else if (prim.is_blue_light) {
-        const float glow = is_notify_phase ? (notify_strobe_blue ? 1.0f : 0.15f) : 0.12f;
-        prim.emissive_color = glm::vec3(0.22f, 0.50f, 0.98f) * glow;
+        const float glow = strobe_active ? (strobe_blue ? 1.80f : 0.12f) : 0.18f;
+        prim.emissive_color = glm::vec3(0.16f, 0.48f, 1.00f) * glow;
       }
     }
   }

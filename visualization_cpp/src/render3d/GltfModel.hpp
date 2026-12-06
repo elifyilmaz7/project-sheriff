@@ -57,8 +57,12 @@ class GltfModel {
       const std::string& path,
       float yaw_offset_rad = -1.57079632679f,
       bool force_flip_180 = false);
-  void BuildFallbackSheriff();
-  void BuildFallbackOutlaw();
+
+  // Exact procedural 3D hardware models matching physical SHERIFF & OUTLAW robots
+  void BuildRealSheriff();
+  void BuildRealOutlaw();
+  void BuildFallbackSheriff() { BuildRealSheriff(); }
+  void BuildFallbackOutlaw() { BuildRealOutlaw(); }
   void Destroy();
   void EnsureVisibleCameraTurret();
 
@@ -66,9 +70,9 @@ class GltfModel {
       float dt,
       const double motors_m4[4],
       float pan_deg,
-      bool notify_strobe_red,
-      bool notify_strobe_blue,
-      bool is_notify_phase);
+      bool strobe_red,
+      bool strobe_blue,
+      bool strobe_active);
 
   void Draw(
       GLuint shader_program,
@@ -97,7 +101,7 @@ class GltfModel {
   std::vector<int> root_nodes_;
   std::vector<GLuint> owned_textures_;
   glm::mat4 normalization_matrix_{1.0f};
-  glm::vec3 turret_anchor_local_{0.0f, 0.115f, -0.025f};
+  glm::vec3 turret_anchor_local_{0.0f, 0.205f, -0.020f};
 
   WheelRig wheel_fl_{};
   WheelRig wheel_bl_{};

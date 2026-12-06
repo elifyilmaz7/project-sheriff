@@ -9,14 +9,14 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 #include <vector>
 
 namespace sheriff::render3d {
 
 namespace {
 constexpr float kPi = 3.14159265359f;
-constexpr float kHalfPi = 1.57079632679f;
+constexpr float kCaptureRangeM = 0.60f;
+constexpr int kTofMaxMm = 2000;
 
 const char* kLitVertSrc = R"(
 #version 330 core
@@ -24,7 +24,7 @@ layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec2 aTexCoord;
 
-uniform mat4 uMvp;
+uniform mat4 uVp;
 uniform mat4 uModel;
 
 out vec3 vWorldPos;
@@ -36,7 +36,7 @@ void main() {
   vWorldPos = wp.xyz;
   vNormal = mat3(transpose(inverse(uModel))) * aNormal;
   vTexCoord = aTexCoord;
-  gl_Position = uMvp * vec4(aPos, 1.0);
+  gl_Position = uVp * wp;
 }
 )";
 
@@ -60,25 +60,23 @@ void main() {
   if (uHasTex == 1) {
     albedo *= texture(uDiffuseTex, vTexCoord);
   }
-  // Lift pitch-black materials slightly so 3D body contours remain readable
-  albedo.rgb = max(albedo.rgb, vec3(0.14, 0.17, 0.23));
+  albedo.rgb = max(albedo.rgb, vec3(0.09, 0.10, 0.12));
 
   vec3 N = normalize(vNormal);
   vec3 V = normalize(uCamPos - vWorldPos);
-  vec3 keyDir = normalize(vec3(0.45, 0.82, 0.35));
+  vec3 keyDir = normalize(vec3(0.45, 0.85, 0.35));
   vec3 fillDir = normalize(vec3(-0.55, 0.45, -0.65));
 
   float hemi = 0.5 + 0.5 * N.y;
-  vec3 ambient = mix(vec3(0.36, 0.43, 0.54), vec3(0.84, 0.90, 0.98), hemi) * 0.72;
-  float diffKey = max(dot(N, keyDir), 0.0) * 0.90;
-  float diffFill = max(dot(N, fillDir), 0.0) * 0.40;
-  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.28;
+  vec3 ambient = mix(vec3(0.30, 0.32, 0.36), vec3(0.82, 0.84, 0.88), hemi) * 0.66;
+  float diffKey = max(dot(N, keyDir), 0.0) * 0.85;
+  float diffFill = max(dot(N, fillDir), 0.0) * 0.34;
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.15;
 
-  vec3 lit = albedo.rgb * (ambient + diffKey + diffFill) + vec3(0.45, 0.65, 0.95) * rim + uEmissive;
+  vec3 lit = albedo.rgb * (ambient + diffKey + diffFill) + vec3(0.55, 0.58, 0.62) * rim + uEmissive;
 
-  // Distance fog matching night-navy HUD frame (#162238)
   float dist = length(vWorldPos - uCamPos);
-  float fogFactor = clamp((dist - 4.5) / (10.5 - 4.5), 0.0, 1.0);
+  float fogFactor = clamp((dist - 5.5) / (13.0 - 5.5), 0.0, 1.0);
   vec3 finalRgb = mix(lit, uFogColor, fogFactor);
 
   FragColor = vec4(finalRgb, albedo.a);
@@ -140,21 +138,40 @@ GLuint LinkProgram(const char* vs_src, const char* fs_src) {
   return prog;
 }
 
-std::string ResolveAssetPath(const std::string& filename) {
-  const std::array<std::string, 5> candidates = {
-      "assets/models/" + filename,
-      "../assets/models/" + filename,
-      "../../assets/models/" + filename,
-      "models/" + filename,
-      "../visualization/public/models/" + filename,
-  };
-  for (const auto& c : candidates) {
-    std::error_code ec;
-    if (std::filesystem::exists(c, ec)) {
-      return c;
-    }
+bool ProjectToViewport(
+    const glm::vec3& world_pos,
+    const glm::mat4& vp,
+    const ImVec2& canvas_min,
+    float width,
+    float height,
+    ImVec2& out_screen) {
+  const glm::vec4 clip = vp * glm::vec4(world_pos, 1.0f);
+  if (clip.w <= 0.001f) return false;
+  const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+  if (ndc.x < -0.98f || ndc.x > 0.98f || ndc.y < -0.98f || ndc.y > 0.98f || ndc.z < -1.0f || ndc.z > 1.0f) {
+    return false;
   }
-  return "";
+  out_screen.x = canvas_min.x + (ndc.x * 0.5f + 0.5f) * width;
+  out_screen.y = canvas_min.y + (1.0f - (ndc.y * 0.5f + 0.5f)) * height;
+  return true;
+}
+
+void DrawWorldLabel(
+    ImDrawList* dl,
+    const glm::vec3& world_pos,
+    const glm::mat4& vp,
+    const ImVec2& canvas_min,
+    float width,
+    float height,
+    const char* text,
+    ImU32 color) {
+  ImVec2 p;
+  if (!ProjectToViewport(world_pos, vp, canvas_min, width, height, p)) return;
+  const ImVec2 sz = ImGui::CalcTextSize(text);
+  const ImVec2 box_min(p.x - sz.x * 0.5f - 3.0f, p.y - sz.y * 0.5f - 1.0f);
+  const ImVec2 box_max(p.x + sz.x * 0.5f + 3.0f, p.y + sz.y * 0.5f + 1.0f);
+  dl->AddRectFilled(box_min, box_max, IM_COL32(14, 17, 22, 185), 2.0f);
+  dl->AddText(ImVec2(p.x - sz.x * 0.5f, p.y - sz.y * 0.5f), color, text);
 }
 }  // namespace
 
@@ -164,13 +181,19 @@ DigitalTwinRenderer::~DigitalTwinRenderer() {
 
   if (ground_vbo_) gl::DeleteBuffers(1, &ground_vbo_);
   if (ground_vao_) gl::DeleteVertexArrays(1, &ground_vao_);
+  if (shadow_vbo_) gl::DeleteBuffers(1, &shadow_vbo_);
+  if (shadow_vao_) gl::DeleteVertexArrays(1, &shadow_vao_);
   if (grid_vbo_) gl::DeleteBuffers(1, &grid_vbo_);
   if (grid_vao_) gl::DeleteVertexArrays(1, &grid_vao_);
   if (ring_vbo_) gl::DeleteBuffers(1, &ring_vbo_);
   if (ring_vao_) gl::DeleteVertexArrays(1, &ring_vao_);
+  if (axes_vbo_) gl::DeleteBuffers(1, &axes_vbo_);
+  if (axes_vao_) gl::DeleteVertexArrays(1, &axes_vao_);
   if (cone_vbo_) gl::DeleteBuffers(1, &cone_vbo_);
   if (cone_vao_) gl::DeleteVertexArrays(1, &cone_vao_);
 
+  if (bearing_vbo_) gl::DeleteBuffers(1, &bearing_vbo_);
+  if (bearing_vao_) gl::DeleteVertexArrays(1, &bearing_vao_);
   if (tof_lines_vbo_) gl::DeleteBuffers(1, &tof_lines_vbo_);
   if (tof_lines_vao_) gl::DeleteVertexArrays(1, &tof_lines_vao_);
   if (tof_planes_vbo_) gl::DeleteBuffers(1, &tof_planes_vbo_);
@@ -202,7 +225,7 @@ bool DigitalTwinRenderer::EnsureInitialized() {
     return false;
   }
 
-  loc_mvp_ = gl::GetUniformLocation(lit_program_, "uMvp");
+  loc_vp_ = gl::GetUniformLocation(lit_program_, "uVp");
   loc_model_ = gl::GetUniformLocation(lit_program_, "uModel");
   loc_base_color_ = gl::GetUniformLocation(lit_program_, "uBaseColor");
   loc_emissive_ = gl::GetUniformLocation(lit_program_, "uEmissive");
@@ -215,23 +238,15 @@ bool DigitalTwinRenderer::EnsureInitialized() {
 
   BuildStaticGeometries();
 
-  const std::string sheriff_path = ResolveAssetPath("ui_sheriff.glb");
-  if (sheriff_path.empty() || !sheriff_model_.LoadFromGlb(sheriff_path, -kHalfPi, false)) {
-    sheriff_model_.BuildFallbackSheriff();
-  }
-  sheriff_model_.EnsureVisibleCameraTurret();
-
-  const std::string outlaw_path = ResolveAssetPath("ui_outlaw.glb");
-  if (outlaw_path.empty() || !outlaw_model_.LoadFromGlb(outlaw_path, -kHalfPi, true)) {
-    outlaw_model_.BuildFallbackOutlaw();
-  }
+  // Hardware-matched procedural 3D models (exact SHERIFF & OUTLAW geometry)
+  sheriff_model_.BuildRealSheriff();
+  outlaw_model_.BuildRealOutlaw();
 
   initialized_ = true;
   return true;
 }
 
 void DigitalTwinRenderer::BuildStaticGeometries() {
-  // 1. Studio ground plane (18m x 18m)
   const Vertex3D ground_verts[6] = {
       {{-9.0f, 0.0f, -9.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}},
       {{-9.0f, 0.0f, 9.0f},  {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f}},
@@ -252,14 +267,27 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(2);
   gl::VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex3D), reinterpret_cast<void*>(offsetof(Vertex3D, uv)));
 
-  // 2. Arena grid lines (12m x 12m, 0.5m cells)
+  // Soft ground contact shadow footprint under vehicles
+  const glm::vec3 shadow_verts[6] = {
+      {-0.115f, 0.0025f, -0.145f}, {-0.115f, 0.0025f, +0.145f}, {+0.115f, 0.0025f, +0.145f},
+      {-0.115f, 0.0025f, -0.145f}, {+0.115f, 0.0025f, +0.145f}, {+0.115f, 0.0025f, -0.145f},
+  };
+  gl::GenVertexArrays(1, &shadow_vao_);
+  gl::GenBuffers(1, &shadow_vbo_);
+  gl::BindVertexArray(shadow_vao_);
+  gl::BindBuffer(GL_ARRAY_BUFFER, shadow_vbo_);
+  gl::BufferData(GL_ARRAY_BUFFER, sizeof(shadow_verts), shadow_verts, GL_STATIC_DRAW);
+  gl::EnableVertexAttribArray(0);
+  gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+
+  // Arena grid lines (10m x 10m, 0.5m spacing)
   std::vector<glm::vec3> grid_pts;
-  for (int i = -12; i <= 12; ++i) {
+  for (int i = -10; i <= 10; ++i) {
     const float p = static_cast<float>(i) * 0.5f;
-    grid_pts.emplace_back(p, 0.002f, -6.0f);
-    grid_pts.emplace_back(p, 0.002f, 6.0f);
-    grid_pts.emplace_back(-6.0f, 0.002f, p);
-    grid_pts.emplace_back(6.0f, 0.002f, p);
+    grid_pts.emplace_back(p, 0.0018f, -5.0f);
+    grid_pts.emplace_back(p, 0.0018f, 5.0f);
+    grid_pts.emplace_back(-5.0f, 0.0018f, p);
+    grid_pts.emplace_back(5.0f, 0.0018f, p);
   }
   grid_vertex_count_ = static_cast<GLsizei>(grid_pts.size());
   gl::GenVertexArrays(1, &grid_vao_);
@@ -270,8 +298,8 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(0);
   gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
 
-  // 3. Unit circle ring (radius = 1.0, scaled at draw time)
-  constexpr int kRingSegs = 48;
+  // Unit circle ring
+  constexpr int kRingSegs = 64;
   std::vector<glm::vec3> ring_pts;
   for (int i = 0; i < kRingSegs; ++i) {
     const float a0 = (static_cast<float>(i) / kRingSegs) * 2.0f * kPi;
@@ -288,8 +316,29 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(0);
   gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
 
-  // 4. 60-degree FOV sensor cone along -Z (length = 1.60 m)
-  constexpr float kFovLen = 1.60f;
+  // Vehicle Body Axes: +X FWD (-Z GL), +Y LEFT (-X GL), +Z UP (+Y GL)
+  const float ay = 0.014f;
+  const std::array<glm::vec3, 18> axes_pts = {{
+      {0.0f, ay, 0.0f},         {0.0f, ay, -0.55f},
+      {0.0f, ay, -0.55f},       {-0.045f, ay, -0.46f},
+      {0.0f, ay, -0.55f},       {0.045f, ay, -0.46f},
+      {0.0f, ay, 0.0f},         {-0.42f, ay, 0.0f},
+      {-0.42f, ay, 0.0f},       {-0.34f, ay, -0.038f},
+      {-0.42f, ay, 0.0f},       {-0.34f, ay, 0.038f},
+      {0.0f, ay, 0.0f},         {0.0f, ay + 0.30f, 0.0f},
+      {0.0f, ay + 0.30f, 0.0f}, {-0.025f, ay + 0.24f, 0.0f},
+      {0.0f, ay + 0.30f, 0.0f}, {0.025f, ay + 0.24f, 0.0f},
+  }};
+  gl::GenVertexArrays(1, &axes_vao_);
+  gl::GenBuffers(1, &axes_vbo_);
+  gl::BindVertexArray(axes_vao_);
+  gl::BindBuffer(GL_ARRAY_BUFFER, axes_vbo_);
+  gl::BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(axes_pts.size() * sizeof(glm::vec3)), axes_pts.data(), GL_STATIC_DRAW);
+  gl::EnableVertexAttribArray(0);
+  gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+
+  // 60-degree camera FOV cone along -Z
+  constexpr float kFovLen = 1.65f;
   const float fov_rad = std::tan(glm::radians(30.0f)) * kFovLen;
   constexpr int kConeSegs = 28;
   std::vector<glm::vec3> cone_tris;
@@ -309,7 +358,15 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(0);
   gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
 
-  // 5. Dynamic buffers for 3 ToF rays + 50% translucent endpoint planes + plane edges
+  // Dynamic buffers
+  gl::GenVertexArrays(1, &bearing_vao_);
+  gl::GenBuffers(1, &bearing_vbo_);
+  gl::BindVertexArray(bearing_vao_);
+  gl::BindBuffer(GL_ARRAY_BUFFER, bearing_vbo_);
+  gl::BufferData(GL_ARRAY_BUFFER, sizeof(glm::vec3) * 2, nullptr, GL_DYNAMIC_DRAW);
+  gl::EnableVertexAttribArray(0);
+  gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+
   gl::GenVertexArrays(1, &tof_lines_vao_);
   gl::GenBuffers(1, &tof_lines_vbo_);
   gl::BindVertexArray(tof_lines_vao_);
@@ -368,15 +425,27 @@ void DigitalTwinRenderer::EnsureFramebufferSize(int width, int height) {
 }
 
 void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float dt) {
-  // Top viewport toolbar
-  ImGui::TextColored(
-      ui::Palette::kTextSecondary,
-      "SHERIFF: %s  |  OUTLAW: %s",
-      sheriff_model_.IsLoadedFromGlb() ? "GLB" : "FALLBACK",
-      outlaw_model_.IsLoadedFromGlb() ? "GLB" : "FALLBACK");
+  if (snap.latest && snap.latest->target_dist_m.has_value()) {
+    const double cur_t = snap.latest->t;
+    const double cur_d = *snap.latest->target_dist_m;
+    if (rate_ref_t_ < 0.0 || cur_t < rate_ref_t_) {
+      rate_ref_t_ = cur_t;
+      rate_ref_dist_ = cur_d;
+      dist_rate_mps_ = std::nullopt;
+    } else if (cur_t - rate_ref_t_ >= 0.25) {
+      dist_rate_mps_ = (cur_d - rate_ref_dist_) / (cur_t - rate_ref_t_);
+      rate_ref_t_ = cur_t;
+      rate_ref_dist_ = cur_d;
+    }
+  } else {
+    rate_ref_t_ = -1.0;
+    dist_rate_mps_ = std::nullopt;
+  }
 
-  const float controls_w = 198.0f;
-  const float right_x = ImGui::GetWindowWidth() - controls_w - 12.0f;
+  ImGui::TextColored(ui::Palette::kTextSecondary, "EGO FRAME (0,0)  |  MODELS: HW-CAD");
+
+  const float controls_w = 194.0f;
+  const float right_x = ImGui::GetWindowWidth() - controls_w - 10.0f;
   if (right_x > ImGui::GetCursorPosX() + 10.0f) {
     ImGui::SameLine(right_x);
   } else {
@@ -385,15 +454,9 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
 
   auto preset_btn = [&](const char* label, CameraPreset target) {
     const bool active = (preset_ == target);
-    if (active) {
-      ImGui::PushStyleColor(ImGuiCol_Button, ui::Palette::kAccentPrimary);
-    }
-    if (ImGui::Button(label, ImVec2(58.0f, 0.0f))) {
-      preset_ = target;
-    }
-    if (active) {
-      ImGui::PopStyleColor();
-    }
+    if (active) ImGui::PushStyleColor(ImGuiCol_Button, ui::Palette::kAccentPrimary);
+    if (ImGui::Button(label, ImVec2(56.0f, 0.0f))) preset_ = target;
+    if (active) ImGui::PopStyleColor();
   };
 
   preset_btn("CHASE", CameraPreset::Chase);
@@ -421,23 +484,18 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
       ImVec2(0.0f, 1.0f),
       ImVec2(1.0f, 0.0f));
 
-  // Interactive camera orbit, pan, and zoom on the 3D canvas
   if (ImGui::IsItemHovered()) {
     const ImGuiIO& io = ImGui::GetIO();
     if (std::abs(io.MouseWheel) > 1e-4f) {
       cam_distance_ = std::clamp(cam_distance_ * (1.0f - io.MouseWheel * 0.12f), 0.35f, 9.0f);
     }
     if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-      if (preset_ != CameraPreset::Free) {
-        preset_ = CameraPreset::Free;
-      }
+      if (preset_ != CameraPreset::Free) preset_ = CameraPreset::Free;
       cam_yaw_ -= io.MouseDelta.x * 0.0075f;
       cam_pitch_ = std::clamp(cam_pitch_ + io.MouseDelta.y * 0.0065f, 0.06f, 1.50f);
     }
     if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
-      if (preset_ != CameraPreset::Free) {
-        preset_ = CameraPreset::Free;
-      }
+      if (preset_ != CameraPreset::Free) preset_ = CameraPreset::Free;
       const glm::vec3 right(std::cos(cam_yaw_), 0.0f, -std::sin(cam_yaw_));
       const glm::vec3 fwd(-std::sin(cam_yaw_), 0.0f, -std::cos(cam_yaw_));
       const float pan_scale = cam_distance_ * 0.0016f;
@@ -446,9 +504,30 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
     }
   }
 
-  // Draw translucent HUD cards over the 3D viewport
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImU32 hud_bg = ImGui::ColorConvertFloat4ToU32(ImVec4(0.035f, 0.067f, 0.133f, 0.84f));
+  const float fw = static_cast<float>(w);
+  const float fh = static_cast<float>(h);
+
+  DrawWorldLabel(dl, {0.0f, 0.05f, -0.62f}, last_vp_, canvas_min, fw, fh, "+X FWD", IM_COL32(235, 95, 95, 255));
+  DrawWorldLabel(dl, {-0.50f, 0.05f, 0.0f}, last_vp_, canvas_min, fw, fh, "+Y LEFT", IM_COL32(75, 205, 130, 255));
+  DrawWorldLabel(dl, {0.16f, 0.02f, -kCaptureRangeM}, last_vp_, canvas_min, fw, fh, "0.6m CAP", IM_COL32(55, 200, 140, 255));
+  DrawWorldLabel(dl, {0.14f, 0.02f, -1.0f}, last_vp_, canvas_min, fw, fh, "1.0m", IM_COL32(150, 160, 175, 220));
+  DrawWorldLabel(dl, {0.14f, 0.02f, -1.5f}, last_vp_, canvas_min, fw, fh, "1.5m", IM_COL32(150, 160, 175, 200));
+  DrawWorldLabel(dl, {0.18f, 0.02f, -2.0f}, last_vp_, canvas_min, fw, fh, "2.0m ToF", IM_COL32(150, 160, 175, 200));
+
+  if (last_has_target_) {
+    DrawWorldLabel(
+        dl,
+        last_outlaw_pos_ + glm::vec3(0.0f, 0.16f, 0.0f),
+        last_vp_,
+        canvas_min,
+        fw,
+        fh,
+        "OUTLAW (REL)",
+        IM_COL32(245, 175, 65, 255));
+  }
+
+  const ImU32 hud_bg = IM_COL32(18, 21, 27, 230);
   const ImU32 hud_border = ImGui::ColorConvertFloat4ToU32(ui::Palette::kBorderSubtle);
 
   const std::string lock_str = (snap.status == core::LinkStatus::LinkLost)
@@ -462,59 +541,82 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
                                           ? ui::Palette::kStatusWarn
                                           : ui::Palette::kTextSecondary;
 
-  char dist_line[48] = "DIST: -- m";
-  char pan_line[64] = "PAN: 0.0 deg  |  ERR: -- px";
-  char tof_line[96] = "ToF [L/C/R]: 1200 / 1200 / 1200 mm   |   Motors: 0.00, 0.00, 0.00, 0.00";
+  const double drive_mag = snap.latest
+                               ? std::max(std::abs(snap.latest->vl), std::abs(snap.latest->vr))
+                               : 1.0;
+  const bool in_range = snap.latest && snap.latest->target_dist_m.has_value() &&
+                        (*snap.latest->target_dist_m <= static_cast<double>(kCaptureRangeM) + 0.05);
+  const bool drive_zero = (drive_mag < 0.05);
+  const bool rate_zero = dist_rate_mps_.has_value() && (std::abs(*dist_rate_mps_) < 0.06);
+  const bool stop_verified = in_range && drive_zero && rate_zero;
+
+  char range_line[80] = "RANGE: -- m  |  dd/dt: -- m/s";
+  char pan_line[80]   = "PAN: 0.0 deg  |  ERR_X: -- px";
+  char tof_line[120]  = "ToF [-35/0/+35]: CLR / CLR / CLR mm   |   DRIVE [L/R]: 0.00 / 0.00";
 
   if (snap.latest) {
     const auto& p = *snap.latest;
-    if (p.target_dist_m) {
-      std::snprintf(dist_line, sizeof(dist_line), "DIST: %.2f m", *p.target_dist_m);
+    if (p.target_dist_m.has_value() && dist_rate_mps_.has_value()) {
+      std::snprintf(range_line, sizeof(range_line), "RANGE: %.2f m  |  dd/dt: %+.2f m/s", *p.target_dist_m, *dist_rate_mps_);
+    } else if (p.target_dist_m.has_value()) {
+      std::snprintf(range_line, sizeof(range_line), "RANGE: %.2f m  |  dd/dt: -- m/s", *p.target_dist_m);
     }
-    if (p.err_x) {
-      std::snprintf(pan_line, sizeof(pan_line), "PAN: %.1f deg  |  ERR: %.0f px", p.pan_deg, *p.err_x);
+
+    if (p.err_x.has_value()) {
+      std::snprintf(pan_line, sizeof(pan_line), "PAN: %.1f deg  |  ERR_X: %.0f px", p.pan_deg, *p.err_x);
     } else {
-      std::snprintf(pan_line, sizeof(pan_line), "PAN: %.1f deg  |  ERR: -- px", p.pan_deg);
+      std::snprintf(pan_line, sizeof(pan_line), "PAN: %.1f deg  |  ERR_X: -- px", p.pan_deg);
     }
+
+    auto fmt_tof = [](int mm, char* buf, std::size_t sz) {
+      if (mm <= 0 || mm > kTofMaxMm) std::snprintf(buf, sz, "CLR");
+      else std::snprintf(buf, sz, "%d", mm);
+    };
+    char t0[12], t1[12], t2[12];
+    fmt_tof(p.tof_mm[0], t0, sizeof(t0));
+    fmt_tof(p.tof_mm[1], t1, sizeof(t1));
+    fmt_tof(p.tof_mm[2], t2, sizeof(t2));
     std::snprintf(
         tof_line,
         sizeof(tof_line),
-        "ToF [L/C/R]: %d / %d / %d mm   |   Motors: %.2f, %.2f, %.2f, %.2f",
-        p.tof_mm[0], p.tof_mm[1], p.tof_mm[2],
-        p.motors_m4[0], p.motors_m4[1], p.motors_m4[2], p.motors_m4[3]);
+        "ToF [-35/0/+35]: %s / %s / %s mm   |   DRIVE [L/R]: %.2f / %.2f",
+        t0, t1, t2, p.vl, p.vr);
   }
 
-  // Top-left Lock & Range HUD
-  const ImVec2 tl_min(canvas_min.x + 12.0f, canvas_min.y + 12.0f);
-  const ImVec2 tl_max(tl_min.x + 218.0f, tl_min.y + 66.0f);
-  dl->AddRectFilled(tl_min, tl_max, hud_bg, 6.0f);
-  dl->AddRect(tl_min, tl_max, hud_border, 6.0f);
-  dl->AddText(ImVec2(tl_min.x + 10.0f, tl_min.y + 8.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextSecondary), "LOCK:");
-  dl->AddText(ImVec2(tl_min.x + 52.0f, tl_min.y + 8.0f), ImGui::ColorConvertFloat4ToU32(lock_col), lock_str.c_str());
-  dl->AddText(ImVec2(tl_min.x + 10.0f, tl_min.y + 26.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), dist_line);
-  dl->AddText(ImVec2(tl_min.x + 10.0f, tl_min.y + 44.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), pan_line);
+  const ImVec2 tl_min(canvas_min.x + 10.0f, canvas_min.y + 10.0f);
+  const ImVec2 tl_max(tl_min.x + 266.0f, tl_min.y + 84.0f);
+  dl->AddRectFilled(tl_min, tl_max, hud_bg, 3.0f);
+  dl->AddRect(tl_min, tl_max, hud_border, 3.0f);
+  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 7.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextSecondary), "TRACK:");
+  dl->AddText(ImVec2(tl_min.x + 56.0f, tl_min.y + 7.0f), ImGui::ColorConvertFloat4ToU32(lock_col), lock_str.c_str());
+  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 24.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), range_line);
+  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 41.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), pan_line);
+  dl->AddLine(ImVec2(tl_min.x + 8.0f, tl_min.y + 60.0f), ImVec2(tl_max.x - 8.0f, tl_min.y + 60.0f), hud_border);
+  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 65.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextSecondary), "STOP PROOF:");
+  dl->AddText(
+      ImVec2(tl_min.x + 88.0f, tl_min.y + 65.0f),
+      ImGui::ColorConvertFloat4ToU32(stop_verified ? ui::Palette::kStatusOk : ui::Palette::kTextSecondary),
+      stop_verified ? "VERIFIED (u=0, dd/dt=0)" : "NOT STOPPED");
 
-  // Bottom-left ToF & Motors HUD
-  const float bl_w = std::min(static_cast<float>(w) - 24.0f, 455.0f);
-  const ImVec2 bl_min(canvas_min.x + 12.0f, canvas_min.y + static_cast<float>(h) - 38.0f);
-  const ImVec2 bl_max(bl_min.x + bl_w, bl_min.y + 26.0f);
-  dl->AddRectFilled(bl_min, bl_max, hud_bg, 6.0f);
-  dl->AddRect(bl_min, bl_max, hud_border, 6.0f);
-  dl->AddText(ImVec2(bl_min.x + 10.0f, bl_min.y + 6.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), tof_line);
+  const float bl_w = std::min(fw - 20.0f, 465.0f);
+  const ImVec2 bl_min(canvas_min.x + 10.0f, canvas_min.y + fh - 34.0f);
+  const ImVec2 bl_max(bl_min.x + bl_w, bl_min.y + 24.0f);
+  dl->AddRectFilled(bl_min, bl_max, hud_bg, 3.0f);
+  dl->AddRect(bl_min, bl_max, hud_border, 3.0f);
+  dl->AddText(ImVec2(bl_min.x + 9.0f, bl_min.y + 5.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), tof_line);
 }
 
 void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float dt, int width, int height) {
-  // Smooth camera preset interpolation
   if (preset_ == CameraPreset::Chase) {
-    cam_yaw_ += (0.0f - cam_yaw_) * 0.12f;
-    cam_pitch_ += (0.56f - cam_pitch_) * 0.12f;
-    cam_distance_ += (1.85f - cam_distance_) * 0.12f;
+    cam_yaw_ += (0.28f - cam_yaw_) * 0.12f;
+    cam_pitch_ += (0.52f - cam_pitch_) * 0.12f;
+    cam_distance_ += (1.95f - cam_distance_) * 0.12f;
     cam_target_ += (glm::vec3(0.0f, 0.12f, -0.65f) - cam_target_) * 0.12f;
   } else if (preset_ == CameraPreset::Top) {
     cam_yaw_ += (0.0f - cam_yaw_) * 0.12f;
     cam_pitch_ += (1.48f - cam_pitch_) * 0.12f;
-    cam_distance_ += (2.55f - cam_distance_) * 0.12f;
-    cam_target_ += (glm::vec3(0.0f, 0.05f, -0.65f) - cam_target_) * 0.12f;
+    cam_distance_ += (2.85f - cam_distance_) * 0.12f;
+    cam_target_ += (glm::vec3(0.0f, 0.05f, -0.75f) - cam_target_) * 0.12f;
   }
 
   const glm::vec3 cam_pos = cam_target_ + glm::vec3(
@@ -523,32 +625,41 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
       cam_distance_ * std::cos(cam_pitch_) * std::cos(cam_yaw_));
 
   const float aspect = static_cast<float>(width) / static_cast<float>(std::max(1, height));
-  const glm::mat4 proj = glm::perspective(glm::radians(48.0f), aspect, 0.05f, 50.0f);
+  const glm::mat4 proj = glm::perspective(glm::radians(46.0f), aspect, 0.05f, 40.0f);
   const glm::mat4 view = glm::lookAt(cam_pos, cam_target_, glm::vec3(0.0f, 1.0f, 0.0f));
   const glm::mat4 vp = proj * view;
+  last_vp_ = vp;
 
-  // Update vehicle kinematics
   const double default_motors[4] = {0.0, 0.0, 0.0, 0.0};
   const double* motors = snap.latest ? snap.latest->motors_m4.data() : default_motors;
   const float pan_deg = snap.latest ? static_cast<float>(snap.latest->pan_deg) : 0.0f;
-  const bool is_notify = snap.latest && (snap.latest->phase == "NOTIFY");
+  const bool strobe_active = snap.latest && (snap.latest->phase == "NOTIFY" || snap.latest->alert);
   const int strobe_tick = static_cast<int>(ImGui::GetTime() * 9.0);
-  const bool strobe_red = is_notify && ((strobe_tick % 2) == 0);
-  const bool strobe_blue = is_notify && ((strobe_tick % 2) != 0);
+  const bool strobe_red = strobe_active && ((strobe_tick % 2) == 0);
+  const bool strobe_blue = strobe_active && ((strobe_tick % 2) != 0);
 
-  sheriff_model_.UpdateKinematics(dt, motors, pan_deg, strobe_red, strobe_blue, is_notify);
+  sheriff_model_.UpdateKinematics(dt, motors, pan_deg, strobe_red, strobe_blue, strobe_active);
 
-  const float target_dist = (snap.latest && snap.latest->target_dist_m)
-                                ? static_cast<float>(*snap.latest->target_dist_m)
-                                : 1.25f;
-  const float err_x = (snap.latest && snap.latest->err_x)
-                          ? static_cast<float>(*snap.latest->err_x)
-                          : 0.0f;
-  const float bearing_rad = glm::radians(pan_deg + err_x * 0.045f);
-  const glm::vec3 outlaw_pos(std::sin(bearing_rad) * target_dist, 0.0f, -std::cos(bearing_rad) * target_dist);
-  const glm::mat4 outlaw_world =
-      glm::translate(glm::mat4(1.0f), outlaw_pos) *
-      glm::rotate(glm::mat4(1.0f), -bearing_rad * 0.35f, glm::vec3(0.0f, 1.0f, 0.0f));
+  const bool has_target = snap.latest && snap.latest->target_dist_m.has_value();
+  last_has_target_ = has_target;
+
+  glm::vec3 outlaw_pos(0.0f, 0.0f, -1.25f);
+  glm::mat4 outlaw_world(1.0f);
+  if (has_target) {
+    const float target_dist = static_cast<float>(*snap.latest->target_dist_m);
+    const float err_x = snap.latest->err_x.has_value() ? static_cast<float>(*snap.latest->err_x) : 0.0f;
+    const float bearing_rad = glm::radians(pan_deg + err_x * 0.045f);
+    outlaw_pos = glm::vec3(std::sin(bearing_rad) * target_dist, 0.0f, -std::cos(bearing_rad) * target_dist);
+    outlaw_world =
+        glm::translate(glm::mat4(1.0f), outlaw_pos) *
+        glm::rotate(glm::mat4(1.0f), -bearing_rad * 0.35f, glm::vec3(0.0f, 1.0f, 0.0f));
+    last_outlaw_pos_ = outlaw_pos;
+
+    // Spin OUTLAW wheels gently when moving, stop in NOTIFY
+    const double outlaw_spin = (snap.latest->phase == "NOTIFY") ? 0.0 : 0.45;
+    const double outlaw_m4[4] = {outlaw_spin, outlaw_spin, outlaw_spin, outlaw_spin};
+    outlaw_model_.UpdateKinematics(dt, outlaw_m4, 0.0f, false, false, false);
+  }
 
   gl::BindFramebuffer(GL_FRAMEBUFFER, fbo_);
   glViewport(0, 0, width, height);
@@ -557,20 +668,19 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-  const glm::vec3 fog_color(0.086f, 0.133f, 0.220f);  // #162238
-  glClearColor(fog_color.r, fog_color.g, fog_color.b, 1.0f);
+  const glm::vec3 bg_color(0.071f, 0.078f, 0.094f);  // #121418
+  glClearColor(bg_color.r, bg_color.g, bg_color.b, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  // 1. Render lit meshes (Ground plane, SHERIFF, OUTLAW)
+  // 1. Lit meshes (Ground, SHERIFF, OUTLAW) - uVp * uModel fixes all node transforms!
   gl::UseProgram(lit_program_);
-  gl::Uniform3fv(loc_fog_color_, 1, glm::value_ptr(fog_color));
+  gl::UniformMatrix4fv(loc_vp_, 1, GL_FALSE, glm::value_ptr(vp));
+  gl::Uniform3fv(loc_fog_color_, 1, glm::value_ptr(bg_color));
   gl::Uniform3fv(loc_cam_pos_, 1, glm::value_ptr(cam_pos));
 
-  // Studio slate ground (#8b9cb5)
   const glm::mat4 identity(1.0f);
-  const glm::vec4 ground_col(0.545f, 0.612f, 0.710f, 1.0f);
+  const glm::vec4 ground_col(0.118f, 0.130f, 0.153f, 1.0f);
   const glm::vec3 zero_emissive(0.0f);
-  gl::UniformMatrix4fv(loc_mvp_, 1, GL_FALSE, glm::value_ptr(vp));
   gl::UniformMatrix4fv(loc_model_, 1, GL_FALSE, glm::value_ptr(identity));
   gl::Uniform4fv(loc_base_color_, 1, glm::value_ptr(ground_col));
   gl::Uniform3fv(loc_emissive_, 1, glm::value_ptr(zero_emissive));
@@ -578,81 +688,124 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
   gl::BindVertexArray(ground_vao_);
   glDrawArrays(GL_TRIANGLES, 0, 6);
 
-  // SHERIFF & OUTLAW models
-  gl::UniformMatrix4fv(loc_mvp_, 1, GL_FALSE, glm::value_ptr(vp));
   sheriff_model_.Draw(lit_program_, identity, loc_model_, loc_base_color_, loc_emissive_, loc_has_tex_);
 
-  const glm::mat4 outlaw_mvp = vp * outlaw_world;
-  gl::UniformMatrix4fv(loc_mvp_, 1, GL_FALSE, glm::value_ptr(outlaw_mvp));
-  outlaw_model_.Draw(lit_program_, outlaw_world, loc_model_, loc_base_color_, loc_emissive_, loc_has_tex_);
+  if (has_target) {
+    outlaw_model_.Draw(lit_program_, outlaw_world, loc_model_, loc_base_color_, loc_emissive_, loc_has_tex_);
+  }
 
-  // 2. Render unlit overlays (Grid, Capture Ring, Outlaw Ring, ToF Rays + 50% Planes, FOV Cone)
+  // 2. Unlit overlays
   gl::UseProgram(unlit_program_);
+
+  // Contact shadows under vehicles
+  glDepthMask(GL_FALSE);
+  const glm::vec4 shadow_col(0.02f, 0.025f, 0.035f, 0.55f);
+  gl::BindVertexArray(shadow_vao_);
+  gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(shadow_col));
+  gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(vp));
+  glDrawArrays(GL_TRIANGLES, 0, 6);
+  if (has_target) {
+    const glm::mat4 outlaw_shadow_mvp = vp * outlaw_world;
+    gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(outlaw_shadow_mvp));
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+  }
+  glDepthMask(GL_TRUE);
 
   // Grid
   gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(vp));
-  const glm::vec4 grid_col(0.24f, 0.34f, 0.49f, 0.65f);
+  const glm::vec4 grid_col(0.20f, 0.22f, 0.27f, 0.72f);
   gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(grid_col));
   gl::BindVertexArray(grid_vao_);
   glDrawArrays(GL_LINES, 0, grid_vertex_count_);
 
-  // Capture radius ring (0.50m around SHERIFF)
-  const glm::mat4 capture_mvp = vp * glm::scale(glm::mat4(1.0f), glm::vec3(0.50f, 1.0f, 0.50f));
-  gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(capture_mvp));
-  const glm::vec4 cap_col(0.02f, 0.59f, 0.41f, 0.78f);
-  gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(cap_col));
+  // Concentric range rings
   gl::BindVertexArray(ring_vao_);
-  glDrawArrays(GL_LINES, 0, ring_vertex_count_);
-
-  // Outlaw target lock ring (0.17m around OUTLAW)
-  glm::vec4 target_ring_col(0.39f, 0.45f, 0.55f, 0.85f);
-  if (snap.status == core::LinkStatus::LinkLost) {
-    target_ring_col = glm::vec4(0.94f, 0.27f, 0.27f, 0.90f);
-  } else if (snap.latest) {
-    if (snap.latest->lock_state == "LOCKED") {
-      target_ring_col = glm::vec4(0.06f, 0.73f, 0.51f, 0.90f);
-    } else if (snap.latest->lock_state == "KALMAN") {
-      target_ring_col = glm::vec4(0.96f, 0.62f, 0.04f, 0.90f);
-    }
+  const std::array<float, 4> ring_radii = {kCaptureRangeM, 1.0f, 1.5f, 2.0f};
+  for (std::size_t r_idx = 0; r_idx < ring_radii.size(); ++r_idx) {
+    const float r = ring_radii[r_idx];
+    const glm::mat4 rmvp = vp * glm::scale(glm::mat4(1.0f), glm::vec3(r, 1.0f, r));
+    const glm::vec4 rcol = (r_idx == 0)
+                               ? glm::vec4(0.18f, 0.76f, 0.53f, 0.85f)
+                               : glm::vec4(0.32f, 0.36f, 0.43f, 0.50f);
+    gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(rmvp));
+    gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(rcol));
+    glDrawArrays(GL_LINES, 0, ring_vertex_count_);
   }
-  const glm::mat4 target_ring_mvp =
-      vp * glm::translate(glm::mat4(1.0f), outlaw_pos) * glm::scale(glm::mat4(1.0f), glm::vec3(0.17f, 1.0f, 0.17f));
-  gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(target_ring_mvp));
-  gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(target_ring_col));
-  glDrawArrays(GL_LINES, 0, ring_vertex_count_);
 
-  // ToF laser rays + 50% translucent endpoint planes
-  const std::array<int, 3> tof_mm = snap.latest ? snap.latest->tof_mm : std::array<int, 3>{1200, 1200, 1200};
-  const float ray_angles[3] = {glm::radians(-24.0f), 0.0f, glm::radians(24.0f)};
+  // Body axes (+X red, +Y green, +Z blue)
+  gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(vp));
+  gl::BindVertexArray(axes_vao_);
+  const glm::vec4 ax_x(0.90f, 0.30f, 0.30f, 1.0f);
+  const glm::vec4 ax_y(0.22f, 0.78f, 0.48f, 1.0f);
+  const glm::vec4 ax_z(0.35f, 0.62f, 0.95f, 1.0f);
+  gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(ax_x));
+  glDrawArrays(GL_LINES, 0, 6);
+  gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(ax_y));
+  glDrawArrays(GL_LINES, 6, 6);
+  gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(ax_z));
+  glDrawArrays(GL_LINES, 12, 6);
+
+  // Outlaw target ring & bearing line
+  if (has_target) {
+    glm::vec4 target_col(0.45f, 0.50f, 0.58f, 0.85f);
+    if (snap.status == core::LinkStatus::LinkLost) {
+      target_col = glm::vec4(0.89f, 0.34f, 0.34f, 0.90f);
+    } else if (snap.latest->lock_state == "LOCKED") {
+      target_col = glm::vec4(0.18f, 0.76f, 0.53f, 0.90f);
+    } else if (snap.latest->lock_state == "KALMAN") {
+      target_col = glm::vec4(0.92f, 0.69f, 0.19f, 0.90f);
+    }
+
+    const glm::mat4 target_ring_mvp =
+        vp * glm::translate(glm::mat4(1.0f), outlaw_pos) * glm::scale(glm::mat4(1.0f), glm::vec3(0.17f, 1.0f, 0.17f));
+    gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(target_ring_mvp));
+    gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(target_col));
+    gl::BindVertexArray(ring_vao_);
+    glDrawArrays(GL_LINES, 0, ring_vertex_count_);
+
+    const glm::vec3 b_verts[2] = {
+        {0.0f, 0.02f, 0.0f},
+        {outlaw_pos.x, 0.02f, outlaw_pos.z},
+    };
+    gl::BindBuffer(GL_ARRAY_BUFFER, bearing_vbo_);
+    gl::BufferSubData(GL_ARRAY_BUFFER, 0, sizeof(b_verts), b_verts);
+    gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(vp));
+    const glm::vec4 b_col(target_col.r, target_col.g, target_col.b, 0.55f);
+    gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(b_col));
+    gl::BindVertexArray(bearing_vao_);
+    glDrawArrays(GL_LINES, 0, 2);
+  }
+
+  // 3x VL53L0X ToF rays originating from physical front bumper sensors (-35°, 0°, +35°)
+  const std::array<int, 3> tof_mm = snap.latest ? snap.latest->tof_mm : std::array<int, 3>{0, 0, 0};
+  const float ray_angles[3] = {glm::radians(-35.0f), 0.0f, glm::radians(35.0f)};
+  const float ray_x_offsets[3] = {-0.044f, 0.0f, +0.044f};
 
   glm::vec3 line_verts[6];
   glm::vec3 plane_verts[18];
   glm::vec3 edge_verts[24];
+  bool ray_hit[3] = {false, false, false};
 
   for (int i = 0; i < 3; ++i) {
-    const float dist_m = std::clamp(static_cast<float>(tof_mm[i]) / 1000.0f, 0.05f, 2.0f);
+    const bool valid_hit = (tof_mm[i] > 0 && tof_mm[i] <= kTofMaxMm);
+    ray_hit[i] = valid_hit;
+    const float dist_m = valid_hit ? std::clamp(static_cast<float>(tof_mm[i]) / 1000.0f, 0.05f, 2.0f) : 2.0f;
     const float ang = ray_angles[i];
-    const glm::vec3 start(0.0f, 0.075f, -0.13f);
-    const glm::vec3 end(std::sin(ang) * dist_m, 0.075f, -0.13f - std::cos(ang) * dist_m);
+    const glm::vec3 start(ray_x_offsets[i], 0.066f, -0.128f);
+    const glm::vec3 end(start.x + std::sin(ang) * dist_m, 0.066f, start.z - std::cos(ang) * dist_m);
 
     line_verts[i * 2 + 0] = start;
     line_verts[i * 2 + 1] = end;
 
-    // Perpendicular endpoint plane (11cm x 7.5cm)
     const glm::vec3 right(std::cos(ang) * 0.055f, 0.0f, std::sin(ang) * 0.055f);
     const glm::vec3 up(0.0f, 0.0375f, 0.0f);
-
     const glm::vec3 p0 = end - right - up;
     const glm::vec3 p1 = end + right - up;
     const glm::vec3 p2 = end + right + up;
     const glm::vec3 p3 = end - right + up;
 
-    plane_verts[i * 6 + 0] = p0;
-    plane_verts[i * 6 + 1] = p1;
-    plane_verts[i * 6 + 2] = p2;
-    plane_verts[i * 6 + 3] = p0;
-    plane_verts[i * 6 + 4] = p2;
-    plane_verts[i * 6 + 5] = p3;
+    plane_verts[i * 6 + 0] = p0; plane_verts[i * 6 + 1] = p1; plane_verts[i * 6 + 2] = p2;
+    plane_verts[i * 6 + 3] = p0; plane_verts[i * 6 + 4] = p2; plane_verts[i * 6 + 5] = p3;
 
     edge_verts[i * 8 + 0] = p0; edge_verts[i * 8 + 1] = p1;
     edge_verts[i * 8 + 2] = p1; edge_verts[i * 8 + 3] = p2;
@@ -667,37 +820,36 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
   gl::BindBuffer(GL_ARRAY_BUFFER, tof_edges_vbo_);
   gl::BufferSubData(GL_ARRAY_BUFFER, 0, sizeof(edge_verts), edge_verts);
 
+  auto tof_rgb = [](int mm) {
+    if (mm < 300) return glm::vec3(0.89f, 0.34f, 0.34f);
+    if (mm < 600) return glm::vec3(0.92f, 0.69f, 0.19f);
+    return glm::vec3(0.18f, 0.76f, 0.53f);
+  };
+
   gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(vp));
   for (int i = 0; i < 3; ++i) {
-    const int mm = tof_mm[i];
-    const glm::vec3 rgb = (mm < 250)
-                              ? glm::vec3(0.94f, 0.27f, 0.27f)
-                              : (mm < 450)
-                                    ? glm::vec3(0.96f, 0.62f, 0.04f)
-                                    : glm::vec3(0.10f, 0.78f, 0.55f);
+    if (!ray_hit[i]) {
+      const glm::vec4 clr_col(0.38f, 0.43f, 0.50f, 0.24f);
+      gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(clr_col));
+      gl::BindVertexArray(tof_lines_vao_);
+      glDrawArrays(GL_LINES, i * 2, 2);
+      continue;
+    }
 
-    // Ray line
-    const glm::vec4 ray_col(rgb, 0.95f);
+    const glm::vec3 rgb = tof_rgb(tof_mm[i]);
+    const glm::vec4 ray_col(rgb, 0.92f);
     gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(ray_col));
     gl::BindVertexArray(tof_lines_vao_);
     glDrawArrays(GL_LINES, i * 2, 2);
 
-    // Endpoint plane border
     gl::BindVertexArray(tof_edges_vao_);
     glDrawArrays(GL_LINES, i * 8, 8);
   }
 
-  // Translucent 50% endpoint planes + 60-deg FOV cone (disable depth write)
   glDepthMask(GL_FALSE);
-
   for (int i = 0; i < 3; ++i) {
-    const int mm = tof_mm[i];
-    const glm::vec3 rgb = (mm < 250)
-                              ? glm::vec3(0.94f, 0.27f, 0.27f)
-                              : (mm < 450)
-                                    ? glm::vec3(0.96f, 0.62f, 0.04f)
-                                    : glm::vec3(0.10f, 0.78f, 0.55f);
-    const glm::vec4 plane_col(rgb, 0.50f);
+    if (!ray_hit[i]) continue;
+    const glm::vec4 plane_col(tof_rgb(tof_mm[i]), 0.40f);
     gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(plane_col));
     gl::BindVertexArray(tof_planes_vao_);
     glDrawArrays(GL_TRIANGLES, i * 6, 6);
@@ -708,7 +860,8 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
       vp *
       glm::translate(glm::mat4(1.0f), turret_pos) *
       glm::rotate(glm::mat4(1.0f), -glm::radians(pan_deg), glm::vec3(0.0f, 1.0f, 0.0f));
-  const glm::vec4 fov_col(0.22f, 0.74f, 0.97f, 0.13f);
+  gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(fov_mvp));
+  const glm::vec4 fov_col(0.38f, 0.60f, 0.90f, 0.08f);
   gl::Uniform4fv(loc_unlit_color_, 1, glm::value_ptr(fov_col));
   gl::BindVertexArray(cone_vao_);
   glDrawArrays(GL_TRIANGLES, 0, cone_vertex_count_);

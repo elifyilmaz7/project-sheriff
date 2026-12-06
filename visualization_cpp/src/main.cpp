@@ -30,7 +30,7 @@ void ApplyWindowsDarkFrame(GLFWwindow* window) {
   if (fn) {
     const BOOL dark_mode = TRUE;
     fn(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark_mode, sizeof(dark_mode));
-    const COLORREF border_color = RGB(130, 178, 255);
+    const COLORREF border_color = RGB(52, 58, 68);
     fn(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border_color, sizeof(border_color));
   }
   FreeLibrary(dwm);

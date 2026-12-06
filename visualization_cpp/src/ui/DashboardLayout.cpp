@@ -8,18 +8,18 @@
 namespace sheriff::ui {
 
 namespace {
-constexpr const char* kWinTwin     = "3D Kinematic & Sensor View###PanelTwin";
-constexpr const char* kWinCharts   = "Real-Time Telemetry Plots###PanelCharts";
-constexpr const char* kWinConsole  = "Mission Commands & PID Tuning###PanelConsole";
-constexpr const char* kWinTimeline = "FSM State & Event Log###PanelTimeline";
+constexpr const char* kWinTwin     = "Ego-Centric 3D Sensor View###PanelTwin";
+constexpr const char* kWinCharts   = "Telemetry Plots (10 s)###PanelCharts";
+constexpr const char* kWinConsole  = "Control & PID Tuning###PanelConsole";
+constexpr const char* kWinTimeline = "FSM & Event Log###PanelTimeline";
 
 bool DrawViewToggleButton(const char* label, bool active, ImVec4 led_color) {
   ImGui::PushID(label);
   if (active) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.130f, 0.255f, 0.485f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.165f, 0.188f, 0.227f, 1.00f));
     ImGui::PushStyleColor(ImGuiCol_Border, Palette::kBorderActive);
   } else {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.098f, 0.188f, 0.75f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.102f, 0.114f, 0.137f, 1.00f));
     ImGui::PushStyleColor(ImGuiCol_Border, Palette::kBorderSubtle);
   }
 
@@ -30,9 +30,9 @@ bool DrawViewToggleButton(const char* label, bool active, ImVec4 led_color) {
   const ImVec2 max_p = ImGui::GetItemRectMax();
   const float cy = (min_p.y + max_p.y) * 0.5f;
   ImGui::GetWindowDrawList()->AddCircleFilled(
-      ImVec2(min_p.x + 8.0f, cy),
-      3.2f,
-      ImGui::ColorConvertFloat4ToU32(active ? led_color : Palette::kTextSecondary));
+      ImVec2(min_p.x + 7.5f, cy),
+      2.8f,
+      ImGui::ColorConvertFloat4ToU32(active ? led_color : ImVec4(0.35f, 0.38f, 0.44f, 1.0f)));
 
   ImGui::PopStyleColor(2);
   ImGui::PopID();
@@ -97,7 +97,7 @@ void DashboardLayout::Render() {
 
   RenderTopControlBar(snap);
 
-  constexpr float kStatusBarHeight = 30.0f;
+  constexpr float kStatusBarHeight = 28.0f;
   const float dock_height = ImGui::GetContentRegionAvail().y - kStatusBarHeight;
   const ImVec2 dock_size(ImGui::GetContentRegionAvail().x, dock_height > 40.0f ? dock_height : 40.0f);
 
@@ -120,46 +120,40 @@ void DashboardLayout::Render() {
 
 void DashboardLayout::RenderTopControlBar(const core::TelemetrySnapshot& snap) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::kBarBg);
-  ImGui::BeginChild("TopControlBar", ImVec2(0.0f, 44.0f), true);
+  ImGui::BeginChild("TopControlBar", ImVec2(0.0f, 40.0f), true);
 
-  ImGui::SetCursorPos(ImVec2(12.0f, 9.0f));
-
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.300f, 0.580f, 0.90f));
-  ImGui::Button("S", ImVec2(26.0f, 25.0f));
-  ImGui::PopStyleColor();
-
-  ImGui::SameLine();
+  ImGui::SetCursorPos(ImVec2(10.0f, 8.0f));
   ImGui::TextUnformatted("SHERIFF GCS");
   ImGui::SameLine();
-  ImGui::TextColored(Palette::kTextSecondary, "| VIEWS:");
+  ImGui::TextColored(Palette::kTextSecondary, "|");
 
   ImGui::SameLine();
-  if (DrawViewToggleButton("3D Twin", visible_twin_, GetRoleColor(PanelRole::Spatial))) {
+  if (DrawViewToggleButton("3D View", visible_twin_, GetRoleColor(PanelRole::Spatial))) {
     visible_twin_ = !visible_twin_;
   }
   ImGui::SameLine();
-  if (DrawViewToggleButton("Axis Plots", visible_charts_, GetRoleColor(PanelRole::Telemetry))) {
+  if (DrawViewToggleButton("Plots", visible_charts_, GetRoleColor(PanelRole::Telemetry))) {
     visible_charts_ = !visible_charts_;
   }
   ImGui::SameLine();
-  if (DrawViewToggleButton("Control & PID", visible_console_, GetRoleColor(PanelRole::Control))) {
+  if (DrawViewToggleButton("Control", visible_console_, GetRoleColor(PanelRole::Control))) {
     visible_console_ = !visible_console_;
   }
   ImGui::SameLine();
-  if (DrawViewToggleButton("Event Log", visible_timeline_, GetRoleColor(PanelRole::Events))) {
+  if (DrawViewToggleButton("Events", visible_timeline_, GetRoleColor(PanelRole::Events))) {
     visible_timeline_ = !visible_timeline_;
   }
 
   ImGui::SameLine();
-  ImGui::TextColored(Palette::kTextSecondary, "| PRESET:");
+  ImGui::TextColored(Palette::kTextSecondary, "|");
   ImGui::SameLine();
-  if (ImGui::Button("Balanced")) {
+  if (ImGui::Button("Default")) {
     visible_twin_ = visible_charts_ = visible_console_ = visible_timeline_ = true;
     active_preset_ = LayoutPreset::Balanced;
     needs_layout_rebuild_ = true;
   }
   ImGui::SameLine();
-  if (ImGui::Button("Plots Focus")) {
+  if (ImGui::Button("Plots")) {
     visible_twin_ = visible_charts_ = visible_console_ = visible_timeline_ = true;
     active_preset_ = LayoutPreset::PlotsFocus;
     needs_layout_rebuild_ = true;
@@ -170,22 +164,22 @@ void DashboardLayout::RenderTopControlBar(const core::TelemetrySnapshot& snap) {
   ImGui::SameLine();
 
   const bool is_sim = (snap.source == core::TelemetrySource::Sim);
-  if (DrawViewToggleButton("SIM 30Hz", is_sim, Palette::kAccentHover)) {
+  if (DrawViewToggleButton("SIM 30Hz", is_sim, Palette::kStatusOk)) {
     ws_client_.Disconnect();
     store_.SetActiveSource(core::TelemetrySource::Sim);
   }
   ImGui::SameLine();
-  if (DrawViewToggleButton("LIVE WS", !is_sim, Palette::kAccentHover)) {
+  if (DrawViewToggleButton("LIVE WS", !is_sim, Palette::kStatusOk)) {
     store_.SetActiveSource(core::TelemetrySource::WebSocket);
     ws_client_.Connect(ws_url_, ws_key_);
   }
 
   if (!is_sim) {
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(165.0f);
+    ImGui::SetNextItemWidth(160.0f);
     ImGui::InputTextWithHint("##ws_url", "ws://localhost:8000/ws/ui", ws_url_, sizeof(ws_url_));
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(85.0f);
+    ImGui::SetNextItemWidth(80.0f);
     ImGui::InputTextWithHint("##ws_key", "Key", ws_key_, sizeof(ws_key_), ImGuiInputTextFlags_Password);
     ImGui::SameLine();
     if (ImGui::Button("Connect")) {
@@ -194,7 +188,7 @@ void DashboardLayout::RenderTopControlBar(const core::TelemetrySnapshot& snap) {
   }
 
   ImGui::SameLine();
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.16f, 0.06f, 0.85f));
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.15f, 0.08f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_Text, Palette::kStatusWarn);
   if (ImGui::Button(snap.drop_remaining_s > 0.0f ? "DROPPING..." : "TEST LINK DROP")) {
     store_.TriggerLinkDrop(10.0f);
@@ -216,7 +210,7 @@ void DashboardLayout::RenderTopControlBar(const core::TelemetrySnapshot& snap) {
 
 void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap) {
   ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::kBarBg);
-  ImGui::BeginChild("BottomStatusBar", ImVec2(0.0f, 30.0f), true);
+  ImGui::BeginChild("BottomStatusBar", ImVec2(0.0f, 28.0f), true);
 
   const std::string phase = snap.latest ? snap.latest->phase : "OFFLINE";
   const double t_sec = snap.latest ? snap.latest->t : 0.0;
@@ -224,7 +218,7 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
   const double battery_v = snap.latest ? snap.latest->battery_v : 0.0;
   const int wd = snap.latest ? snap.latest->watchdog : 0;
 
-  ImGui::SetCursorPos(ImVec2(12.0f, 6.0f));
+  ImGui::SetCursorPos(ImVec2(10.0f, 5.0f));
   ImGui::TextColored(Palette::kTextSecondary, "PHASE:");
   ImGui::SameLine();
   ImGui::TextColored(Palette::kStatusOk, "%s", phase.c_str());
@@ -256,7 +250,7 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
   const float text_w = ImGui::CalcTextSize(right_buf).x;
   const float avail_w = ImGui::GetWindowWidth();
   if (avail_w > text_w + 360.0f) {
-    ImGui::SameLine(avail_w - text_w - 16.0f);
+    ImGui::SameLine(avail_w - text_w - 14.0f);
   } else {
     ImGui::SameLine();
   }
@@ -268,28 +262,28 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
 
 void DashboardLayout::RenderTwinPanel(const core::TelemetrySnapshot& snap, float dt) {
   ImGui::Begin(kWinTwin, &visible_twin_);
-  DrawPanelHeaderBanner(PanelRole::Spatial, "3D Kinematic & Sensor View", "POSE · FOV · TOF");
+  DrawPanelHeaderBanner(PanelRole::Spatial, "Ego-Centric 3D Sensor View", "");
   twin_renderer_.RenderPanel(snap, dt);
   ImGui::End();
 }
 
 void DashboardLayout::RenderChartsPanel() {
   ImGui::Begin(kWinCharts, &visible_charts_);
-  DrawPanelHeaderBanner(PanelRole::Telemetry, "Real-Time Telemetry Plots", "X/Y AXIS SIGNALS");
+  DrawPanelHeaderBanner(PanelRole::Telemetry, "Telemetry Signals (10 s Window)", "");
   charts_panel_.Render(store_);
   ImGui::End();
 }
 
 void DashboardLayout::RenderConsolePanel(const core::TelemetrySnapshot& snap) {
   ImGui::Begin(kWinConsole, &visible_console_);
-  DrawPanelHeaderBanner(PanelRole::Control, "Mission Commands & PID Tuning", "ACTUATOR & GAINS");
+  DrawPanelHeaderBanner(PanelRole::Control, "Control & PID Tuning", "");
   console_panel_.Render(store_, snap);
   ImGui::End();
 }
 
 void DashboardLayout::RenderTimelinePanel() {
   ImGui::Begin(kWinTimeline, &visible_timeline_);
-  DrawPanelHeaderBanner(PanelRole::Events, "FSM State & Event Log", "PHASE HISTORY");
+  DrawPanelHeaderBanner(PanelRole::Events, "Mission FSM & Event Log", "");
   timeline_panel_.Render(store_);
   ImGui::End();
 }

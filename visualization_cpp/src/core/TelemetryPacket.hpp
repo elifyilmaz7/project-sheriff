@@ -24,23 +24,24 @@ struct TelemetryPacket {
   std::string phase = "PATROL";
   std::string lock_state = "SEARCH";
 
-  // Skid-steer wheel velocities (m/s) and normalized motor outputs [-1, 1]
+  // Open-loop proportional drive commands [-1.0, +1.0]
   double vl = 0.0;
   double vr = 0.0;
   double vl_ref = 0.0;
   double vr_ref = 0.0;
   std::array<double, 4> motors_m4{0.0, 0.0, 0.0, 0.0};
 
-  // Optical tracking and gimbal angles
+  // Vision tracking & camera pan servo
   double pan_deg = 0.0;
   std::optional<double> err_x = std::nullopt;
   double heading_err_deg = 0.0;
   std::optional<double> target_dist_m = std::nullopt;
 
-  // Time-of-Flight distances [Left, Center, Right] in millimeters
-  std::array<int, 3> tof_mm{1200, 1200, 1200};
+  // VL53L0X ToF distances [Left -35°, Center 0°, Right +35°] in mm (0 = clear / >2000mm)
+  std::array<int, 3> tof_mm{0, 0, 0};
 
-  // System health and acknowledgement
+  // Actuators & system health
+  bool alert = false;
   double battery_v = 12.45;
   int watchdog = 0;
   std::string ack = "Ready";

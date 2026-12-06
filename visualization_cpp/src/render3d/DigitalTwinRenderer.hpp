@@ -5,6 +5,7 @@
 #include "render3d/GltfModel.hpp"
 
 #include <glm/glm.hpp>
+#include <optional>
 #include <string>
 
 namespace sheriff::render3d {
@@ -29,7 +30,6 @@ class DigitalTwinRenderer {
   bool EnsureInitialized();
   void EnsureFramebufferSize(int width, int height);
   void BuildStaticGeometries();
-  void UpdateDynamicSensors(const core::TelemetrySnapshot& snap);
   void RenderScene(const core::TelemetrySnapshot& snap, float dt, int width, int height);
 
   bool initialized_ = false;
@@ -42,7 +42,7 @@ class DigitalTwinRenderer {
   int fbo_height_ = 0;
 
   GLuint lit_program_ = 0;
-  GLint loc_mvp_ = -1;
+  GLint loc_vp_ = -1;
   GLint loc_model_ = -1;
   GLint loc_base_color_ = -1;
   GLint loc_emissive_ = -1;
@@ -55,13 +55,16 @@ class DigitalTwinRenderer {
   GLint loc_unlit_color_ = -1;
 
   GLuint ground_vao_ = 0, ground_vbo_ = 0;
+  GLuint shadow_vao_ = 0, shadow_vbo_ = 0;
   GLuint grid_vao_ = 0, grid_vbo_ = 0;
   GLsizei grid_vertex_count_ = 0;
   GLuint ring_vao_ = 0, ring_vbo_ = 0;
   GLsizei ring_vertex_count_ = 0;
+  GLuint axes_vao_ = 0, axes_vbo_ = 0;
   GLuint cone_vao_ = 0, cone_vbo_ = 0;
   GLsizei cone_vertex_count_ = 0;
 
+  GLuint bearing_vao_ = 0, bearing_vbo_ = 0;
   GLuint tof_lines_vao_ = 0, tof_lines_vbo_ = 0;
   GLuint tof_planes_vao_ = 0, tof_planes_vbo_ = 0;
   GLuint tof_edges_vao_ = 0, tof_edges_vbo_ = 0;
@@ -71,9 +74,17 @@ class DigitalTwinRenderer {
 
   CameraPreset preset_ = CameraPreset::Chase;
   glm::vec3 cam_target_{0.0f, 0.12f, -0.65f};
-  float cam_yaw_ = 0.0f;
-  float cam_pitch_ = 0.56f;
-  float cam_distance_ = 1.85f;
+  float cam_yaw_ = 0.28f;
+  float cam_pitch_ = 0.52f;
+  float cam_distance_ = 1.95f;
+
+  glm::mat4 last_vp_{1.0f};
+  glm::vec3 last_outlaw_pos_{0.0f, 0.0f, -1.25f};
+  bool last_has_target_ = false;
+
+  double rate_ref_t_ = -1.0;
+  double rate_ref_dist_ = 0.0;
+  std::optional<double> dist_rate_mps_ = std::nullopt;
 };
 
 }  // namespace sheriff::render3d

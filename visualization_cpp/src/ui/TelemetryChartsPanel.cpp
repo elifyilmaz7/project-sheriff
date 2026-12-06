@@ -97,51 +97,74 @@ std::size_t FindClosestSampleIndex(const std::vector<core::TelemetryPacket>& sam
   }
   return best_idx;
 }
+
+std::optional<double> SafeTofMm(const core::TelemetryPacket& p, std::size_t idx) {
+  const int mm = p.tof_mm[idx];
+  if (mm <= 0 || mm > 2000) return std::nullopt;
+  return static_cast<double>(mm);
+}
 }  // namespace
 
 TelemetryChartsPanel::TelemetryChartsPanel() {
   configs_ = {
       PlotCardConfig{
-          "wheel_velocities",
-          "1. Skid-Steer Wheel Velocities",
-          "Measured vs Reference (vl, vr)",
-          "Velocity (m/s)",
+          "wheel_drive_output",
+          "1. Wheel Drive Output (Open-Loop)",
+          "Proportional left/right effort u_L, u_R [-1..+1]",
+          "Effort (u)",
           -0.2,
-          1.4,
+          1.1,
           2,
           {
               PlotSeriesDesc{
-                  "vl_mps",
-                  "Left Meas",
-                  "m/s",
+                  "u_left",
+                  "Left (uL)",
+                  "",
                   ImVec4(0.376f, 0.647f, 0.980f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) -> std::optional<double> { return p.vl; }},
               PlotSeriesDesc{
-                  "vl_ref_mps",
-                  "Left Ref",
-                  "m/s",
-                  ImVec4(0.749f, 0.859f, 0.996f, 0.90f),
-                  true,
-                  [](const core::TelemetryPacket& p) -> std::optional<double> { return p.vl_ref; }},
-              PlotSeriesDesc{
-                  "vr_mps",
-                  "Right Meas",
-                  "m/s",
-                  ImVec4(0.204f, 0.827f, 0.600f, 1.00f),
+                  "u_right",
+                  "Right (uR)",
+                  "",
+                  ImVec4(0.180f, 0.765f, 0.533f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) -> std::optional<double> { return p.vr; }},
+          }},
+      PlotCardConfig{
+          "tof_distances",
+          "2. VL53L0X ToF Obstacle Ranges",
+          "Left (-35 deg), Center (0 deg), Right (+35 deg)",
+          "Range (mm)",
+          0.0,
+          2050.0,
+          0,
+          {
               PlotSeriesDesc{
-                  "vr_ref_mps",
-                  "Right Ref",
-                  "m/s",
-                  ImVec4(0.655f, 0.953f, 0.816f, 0.90f),
-                  true,
-                  [](const core::TelemetryPacket& p) -> std::optional<double> { return p.vr_ref; }},
+                  "tof_l_mm",
+                  "L(-35)",
+                  "mm",
+                  ImVec4(0.376f, 0.647f, 0.980f, 1.00f),
+                  false,
+                  [](const core::TelemetryPacket& p) { return SafeTofMm(p, 0); }},
+              PlotSeriesDesc{
+                  "tof_c_mm",
+                  "C(0)",
+                  "mm",
+                  ImVec4(0.180f, 0.765f, 0.533f, 1.00f),
+                  false,
+                  [](const core::TelemetryPacket& p) { return SafeTofMm(p, 1); }},
+              PlotSeriesDesc{
+                  "tof_r_mm",
+                  "R(+35)",
+                  "mm",
+                  ImVec4(0.918f, 0.686f, 0.188f, 1.00f),
+                  false,
+                  [](const core::TelemetryPacket& p) { return SafeTofMm(p, 2); }},
           }},
       PlotCardConfig{
           "lateral_tracking_error",
-          "2. Optical Lateral Tracking Error",
+          "3. Vision Lateral Tracking Error",
           "Horizontal pixel offset from image center (err_x)",
           "Error (px)",
           -320.0,
@@ -150,15 +173,15 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
           {
               PlotSeriesDesc{
                   "err_x_px",
-                  "Lateral err_x",
+                  "err_x",
                   "px",
-                  ImVec4(0.984f, 0.749f, 0.141f, 1.00f),
+                  ImVec4(0.918f, 0.686f, 0.188f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) -> std::optional<double> { return p.err_x; }},
           }},
       PlotCardConfig{
           "gimbal_heading_angles",
-          "3. Camera Gimbal Pan & Heading Error",
+          "4. Camera Pan Servo & Heading Error",
           "Turret azimuth vs vehicle heading offset",
           "Angle (deg)",
           -80.0,
@@ -167,7 +190,7 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
           {
               PlotSeriesDesc{
                   "pan_deg",
-                  "Pan Angle",
+                  "Pan",
                   "deg",
                   ImVec4(0.220f, 0.741f, 0.973f, 1.00f),
                   false,
@@ -182,18 +205,18 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
           }},
       PlotCardConfig{
           "target_range",
-          "4. Target Range",
-          "Estimated distance to OUTLAW (m)",
-          "Distance (m)",
+          "5. Target Range & Capture Threshold",
+          "Optical range to OUTLAW (capture: d<=0.60m, u=0, dd/dt=0)",
+          "Range (m)",
           0.0,
           3.0,
           2,
           {
               PlotSeriesDesc{
                   "target_dist_m",
-                  "Target Dist",
+                  "Range",
                   "m",
-                  ImVec4(0.204f, 0.827f, 0.600f, 1.00f),
+                  ImVec4(0.180f, 0.765f, 0.533f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) -> std::optional<double> { return p.target_dist_m; }},
           }},
@@ -205,7 +228,7 @@ void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
 
   ImGui::TextColored(
       Palette::kTextSecondary,
-      "Sliding 10 s telemetry window - hover any plot for exact coordinates or export CSV.");
+      "10 s sliding window - hover for exact readout or export CSV.");
 
   if (!status_banner_.empty() && ImGui::GetTime() < status_expire_time_) {
     ImGui::SameLine();
@@ -216,9 +239,8 @@ void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
   const double t_max = std::max(kWindowSec, last_t);
   const double t_min = t_max - kWindowSec;
 
-  // Give each plot card generous vertical height so the Y-axis is tall and easy to read
   const float avail_h = ImGui::GetContentRegionAvail().y;
-  const float per_card_h = std::max(215.0f, (avail_h - 18.0f) / 4.0f);
+  const float per_card_h = std::max(185.0f, (avail_h - 18.0f) / 3.0f);
 
   for (const auto& cfg : configs_) {
     RenderPlotCard(cfg, samples, t_min, t_max, per_card_h);
@@ -235,13 +257,12 @@ void TelemetryChartsPanel::RenderPlotCard(
   ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::kSubcardBg);
   ImGui::BeginChild("PlotCard", ImVec2(0.0f, card_height), true);
 
-  // Header row: title, subtitle, and CSV export button
   ImGui::TextUnformatted(cfg.title.c_str());
   ImGui::SameLine();
   ImGui::TextColored(Palette::kTextSecondary, "%s", cfg.subtitle.c_str());
 
-  const float btn_w = 78.0f;
-  const float right_x = ImGui::GetWindowWidth() - btn_w - 12.0f;
+  const float btn_w = 72.0f;
+  const float right_x = ImGui::GetWindowWidth() - btn_w - 10.0f;
   if (right_x > ImGui::GetCursorPosX() + 10.0f) {
     ImGui::SameLine(right_x);
   } else {
@@ -249,7 +270,7 @@ void TelemetryChartsPanel::RenderPlotCard(
   }
 
   ImGui::BeginDisabled(samples.empty());
-  if (ImGui::Button("CSV Export", ImVec2(btn_w, 0.0f))) {
+  if (ImGui::Button("CSV", ImVec2(btn_w, 0.0f))) {
     const std::string saved_path = ExportPlotCsv(cfg, samples);
     if (!saved_path.empty()) {
       status_banner_ = "Saved " + saved_path;
@@ -258,7 +279,6 @@ void TelemetryChartsPanel::RenderPlotCard(
   }
   ImGui::EndDisabled();
 
-  // Filter samples inside visible window (plus 1 point margin for continuity)
   std::vector<double> ts;
   ts.reserve(samples.size());
   std::vector<std::size_t> visible_indices;
@@ -272,20 +292,34 @@ void TelemetryChartsPanel::RenderPlotCard(
   }
 
   std::optional<double> hovered_t = std::nullopt;
-  const float plot_h = std::max(135.0f, ImGui::GetContentRegionAvail().y - 22.0f);
+  const float plot_h = std::max(115.0f, ImGui::GetContentRegionAvail().y - 22.0f);
 
   ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(8.0f, 4.0f));
-  ImPlot::PushStyleColor(ImPlotCol_PlotBg, ImVec4(0.024f, 0.043f, 0.086f, 0.85f));
+  ImPlot::PushStyleColor(ImPlotCol_PlotBg, ImVec4(0.055f, 0.067f, 0.086f, 1.00f));
   ImPlot::PushStyleColor(ImPlotCol_PlotBorder, Palette::kBorderSubtle);
-  ImPlot::PushStyleColor(ImPlotCol_AxisGrid, ImVec4(0.580f, 0.733f, 1.000f, 0.14f));
+  ImPlot::PushStyleColor(ImPlotCol_AxisGrid, ImVec4(0.45f, 0.49f, 0.56f, 0.16f));
   ImPlot::PushStyleColor(ImPlotCol_AxisText, Palette::kTextSecondary);
 
   const std::string plot_id = "##plot_" + cfg.export_slug;
   if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, plot_h), ImPlotFlags_NoTitle | ImPlotFlags_NoLegend)) {
-    ImPlot::SetupAxes("Mission Time t (s)", cfg.y_axis_label.c_str(), ImPlotAxisFlags_None, ImPlotAxisFlags_Lock);
+    ImPlot::SetupAxes("Time t (s)", cfg.y_axis_label.c_str(), ImPlotAxisFlags_None, ImPlotAxisFlags_Lock);
     ImPlot::SetupAxisLimits(ImAxis_X1, t_min, t_max, ImPlotCond_Always);
     ImPlot::SetupAxisLimits(ImAxis_Y1, cfg.y_min, cfg.y_max, ImPlotCond_Always);
     ImPlot::SetupAxisFormat(ImAxis_X1, "%.1fs");
+
+    // Threshold reference lines for ToF (300mm) and Target Range (0.60m)
+    if (cfg.export_slug == "tof_distances" || cfg.export_slug == "target_range") {
+      const double ref_y = (cfg.export_slug == "tof_distances") ? 300.0 : 0.60;
+      const ImVec4 ref_col = (cfg.export_slug == "tof_distances")
+                                 ? ImVec4(0.89f, 0.34f, 0.34f, 0.70f)
+                                 : ImVec4(0.18f, 0.76f, 0.53f, 0.70f);
+      const double rx[2] = {t_min, t_max};
+      const double ry[2] = {ref_y, ref_y};
+      ImPlotSpec ref_spec;
+      ref_spec.LineColor = ref_col;
+      ref_spec.LineWeight = 1.2f;
+      ImPlot::PlotLine("##thresh", rx, ry, 2, ref_spec);
+    }
 
     const double nan_val = std::numeric_limits<double>::quiet_NaN();
     const double y_span = std::max(1e-6, cfg.y_max - cfg.y_min);
@@ -305,7 +339,7 @@ void TelemetryChartsPanel::RenderPlotCard(
       if (!ts.empty()) {
         ImPlotSpec spec;
         spec.LineColor = s.color;
-        spec.LineWeight = s.dashed ? 1.5f : 2.0f;
+        spec.LineWeight = s.dashed ? 1.4f : 1.9f;
 
         if (s.dashed) {
           BuildDashedArrays(ts, ys, kWindowSec, y_span, dash_xs, dash_ys);
@@ -325,11 +359,7 @@ void TelemetryChartsPanel::RenderPlotCard(
       const ImVec2 p_top = ImPlot::PlotToPixels(*hovered_t, cfg.y_max);
       const ImVec2 p_bot = ImPlot::PlotToPixels(*hovered_t, cfg.y_min);
       ImPlot::PushPlotClipRect();
-      ImPlot::GetPlotDrawList()->AddLine(
-          p_top,
-          p_bot,
-          ImGui::ColorConvertFloat4ToU32(ImVec4(0.576f, 0.773f, 0.992f, 0.75f)),
-          1.2f);
+      ImPlot::GetPlotDrawList()->AddLine(p_top, p_bot, IM_COL32(160, 170, 185, 180), 1.0f);
       ImPlot::PopPlotClipRect();
     }
 
@@ -338,18 +368,15 @@ void TelemetryChartsPanel::RenderPlotCard(
   ImPlot::PopStyleColor(4);
   ImPlot::PopStyleVar();
 
-  // Live or hovered numeric readout footer
   const core::TelemetryPacket* active_pkt = nullptr;
   if (!samples.empty()) {
-    if (hovered_t.has_value()) {
-      active_pkt = &samples[FindClosestSampleIndex(samples, *hovered_t)];
-    } else {
-      active_pkt = &samples.back();
-    }
+    active_pkt = hovered_t.has_value()
+                     ? &samples[FindClosestSampleIndex(samples, *hovered_t)]
+                     : &samples.back();
   }
 
   if (active_pkt) {
-    ImGui::TextColored(ImVec4(0.576f, 0.773f, 0.992f, 1.0f), "t=%.2fs", active_pkt->t);
+    ImGui::TextColored(Palette::kTextSecondary, "t=%.2fs", active_pkt->t);
     for (const auto& s : cfg.series) {
       ImGui::SameLine();
       ImGui::TextColored(Palette::kTextSecondary, " | %s:", s.label.c_str());
@@ -357,14 +384,14 @@ void TelemetryChartsPanel::RenderPlotCard(
       const auto val = s.accessor(*active_pkt);
       if (val.has_value() && std::isfinite(*val)) {
         char fmt_buf[64];
-        std::snprintf(fmt_buf, sizeof(fmt_buf), "%.*f %s", cfg.decimals, *val, s.unit.c_str());
+        std::snprintf(fmt_buf, sizeof(fmt_buf), "%.*f%s", cfg.decimals, *val, s.unit.c_str());
         ImGui::TextColored(s.color, "%s", fmt_buf);
       } else {
-        ImGui::TextColored(Palette::kTextSecondary, "null");
+        ImGui::TextColored(Palette::kTextSecondary, "CLR");
       }
     }
   } else {
-    ImGui::TextColored(Palette::kTextSecondary, "Waiting for telemetry samples...");
+    ImGui::TextColored(Palette::kTextSecondary, "Waiting for telemetry...");
   }
 
   ImGui::EndChild();
@@ -392,9 +419,7 @@ std::string TelemetryChartsPanel::ExportPlotCsv(
   if (!out.is_open()) return "";
 
   out << "t_s,seq";
-  for (const auto& s : cfg.series) {
-    out << "," << s.csv_column;
-  }
+  for (const auto& s : cfg.series) out << "," << s.csv_column;
   out << "\n";
 
   for (const auto& pkt : samples) {
@@ -404,13 +429,10 @@ std::string TelemetryChartsPanel::ExportPlotCsv(
     for (const auto& s : cfg.series) {
       out << ",";
       const auto val = s.accessor(pkt);
-      if (val.has_value() && std::isfinite(*val)) {
-        out << *val;
-      }
+      if (val.has_value() && std::isfinite(*val)) out << *val;
     }
     out << "\n";
   }
-
   return std::string(filename);
 }
 

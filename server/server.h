@@ -1,14 +1,14 @@
-// Ground-station server: receives vehicle telemetry, relays UI commands.
-// C++ version of server.py — same logic, same message flow.
-//
-// Crow + nlohmann/json + sqlite3 + schemas.h + validator.h + storage.h
+// Ground-station server (C++ / Crow)
 // g++ -std=c++17 -O2 server.cpp validator.cpp storage.cpp -lpthread -lsqlite3 -o sheriff_server
 
 #pragma once
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -27,8 +27,6 @@ using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
 
-// ---------- settings ----------
-
 struct Config {
     double link_timeout_s      = 3.0;
     double link_check_s        = 0.25;
@@ -37,13 +35,10 @@ struct Config {
     double ack_timeout_s       = 1.0;
     double cleanup_s           = 30.0;
     int    ui_throttle_every   = 1;
-    std::string access_key     = "sheriff2026";
+    std::string access_key;              // boş = env/arg zorunlu
     std::string db_path        = "sheriff.db";
     int    port                = 8000;
 };
-
-
-// ---------- vehicle connection ----------
 
 class VehicleConn {
 public:
@@ -55,13 +50,9 @@ public:
     crow::websocket::connection* ws = nullptr;
     bool connected = false;
     bool link_lost = false;
-
 private:
     TimePoint last_seen_ = Clock::now();
 };
-
-
-// ---------- UI client pool ----------
 
 class UIPool {
 public:
@@ -69,69 +60,51 @@ public:
     void remove(crow::websocket::connection* ws);
     void broadcast(const json& data);
     int count() const;
-
 private:
     mutable std::mutex mtx_;
     std::vector<crow::websocket::connection*> clients_;
 };
-
-
-// ---------- loss counter ----------
 
 class LossCounter {
 public:
     void record(const std::string& source, const std::string& msg_type, long long seq);
     double rate() const;
     void reset();
-
 private:
     mutable std::mutex mtx_;
-    std::map<std::pair<std::string, std::string>, long long> expected_;
+    std::map<std::pair<std::string,std::string>, long long> expected_;
     int received_ = 0;
     int lost_ = 0;
 };
 
-
-// ---------- link monitor ----------
-
 class LinkMonitor {
 public:
-    LinkMonitor(VehicleConn& vehicle, UIPool& ui, LossCounter& loss,
-                const Config& cfg, Storage& storage);
+    LinkMonitor(VehicleConn& v, UIPool& u, LossCounter& l, const Config& c, Storage& s);
     ~LinkMonitor();
-
     void start();
     void stop();
-
     json link_msg(const std::string& status) const;
     void handle_pong(const json& pong);
     std::optional<double> rtt_ms() const;
-
     void mark_outage();
     void mark_restored(double t);
-
 private:
     void heartbeat_loop();
     void ping_loop();
-
     VehicleConn& vehicle_;
     UIPool& ui_;
     LossCounter& loss_;
     const Config& cfg_;
     Storage& storage_;
-
     std::atomic<bool> running_{false};
-    std::thread heartbeat_thread_;
-    std::thread ping_thread_;
-
+    std::mutex sleep_mtx_;
+    std::condition_variable sleep_cv_;    // hızlı shutdown için
+    std::thread heartbeat_thread_, ping_thread_;
     mutable std::mutex ping_mtx_;
     long long ping_id_ = 0;
     TimePoint ping_time_;
     std::optional<double> rtt_ms_;
 };
-
-
-// ---------- pending command info ----------
 
 struct PendingCmd {
     json data;
@@ -139,14 +112,20 @@ struct PendingCmd {
     bool acked = false;
 };
 
+struct TrackedThread {
+    std::thread thread;
+    std::shared_ptr<std::atomic<bool>> done;
+};
 
-// ---------- command handler ----------
+struct ReplayCtx {
+    std::mutex mtx;
+    bool alive = true;
+};
 
 class CommandHandler {
 public:
-    CommandHandler(VehicleConn& vehicle, UIPool& ui, const Config& cfg);
+    CommandHandler(VehicleConn& v, UIPool& u, const Config& c);
     ~CommandHandler();
-
     void send(const json& cmd_data);
     void handle_ack(const json& ack);
     std::vector<json> cancel_all();
@@ -155,28 +134,23 @@ public:
 
     std::mutex mtx;
     std::map<long long, PendingCmd> pending;
-
 private:
-    void retry_stop(long long cmd_id, json data);
-    void ack_timeout(long long cmd_id);
+    void retry_stop(long long cmd_id, json data, std::shared_ptr<std::atomic<bool>> done);
+    void ack_timeout(long long cmd_id, std::shared_ptr<std::atomic<bool>> done);
+    void spawn_thread(std::function<void(std::shared_ptr<std::atomic<bool>>)> fn);
 
     VehicleConn& vehicle_;
     UIPool& ui_;
     const Config& cfg_;
-
     std::mutex threads_mtx_;
-    std::vector<std::thread> bg_threads_;
+    std::vector<TrackedThread> threads_;
     std::atomic<bool> stopping_{false};
 };
-
-
-// ---------- phase tracker ----------
 
 class PhaseTracker {
 public:
     void update(const std::string& phase, double t);
     json summary() const;
-
 private:
     mutable std::mutex mtx_;
     std::string current_;
@@ -185,14 +159,12 @@ private:
     std::optional<double> mission_start_;
 };
 
-
-// ---------- server state ----------
-
 struct State {
     explicit State(const Config& cfg);
 
     Config cfg;
     Validator validator;
+    std::mutex validator_mtx;            // Validator thread-safe değil, biz koruyoruz
     VehicleConn vehicle;
     UIPool ui;
     LossCounter loss;
@@ -207,13 +179,11 @@ struct State {
 
     std::thread cleanup_thread;
     std::atomic<bool> running{true};
+    std::mutex cleanup_mtx;
+    std::condition_variable cleanup_cv;  // hızlı shutdown için
     void cleanup_loop();
-
     void update_mission(const std::string& action, bool ok);
 };
-
-
-// ---------- server entry point ----------
 
 void run_server(const Config& cfg = Config{});
 bool is_local(const std::string& ip);

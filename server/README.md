@@ -2,10 +2,65 @@
 
 **Scope:** Receive and process rover information for the center and make suitable data available to Visualization and Digital Twin components.
 
-## Add here
+The server code is C++17. The tests stay in Python (`tests/`) and test the compiled C++ programs.
 
-- `src/` — server implementation
-- `tests/` — server tests
-- `config/` — non-secret configuration templates
+## Files
+
+| File | Part | What it is |
+|---|---|---|
+| `schemas.h`, `validator.h/.cpp` | 1 | message formats and the validator |
+| `server.h/.cpp` | 2 | the ground-station server (Crow): `/ws/vehicle`, `/ws/ui`, `/ws/replay`, `/health`, `/status`, `/missions` |
+| `vehicle_link.h/.cpp`, `vehicle_main.cpp` | 3 | the vehicle side of the link (Raspberry Pi); `sheriff_vehicle` runs it with a simulated onboard |
+| `storage.h/.cpp`, `history.h/.cpp` | 4 | SQLite storage, mission summaries, replay |
+| `mock_sheriff.h`, `mock_sheriff.cpp` | 4 | fake vehicle for tests and demos |
+| `sheriff_cli.cpp` | 4 | storage / history / validator as a JSON-lines tool, used by the Python tests |
+| `server_console.cpp`, `server_demo.cpp` | – | interactive demo and the six SRV scenarios as a demo |
+| `test_*.cpp` | – | small C++ self checks |
+| `tests/*.py` | – | the SRV-T1 … SRV-T7 tests (pytest) |
+
+## Build
+
+Needs CMake ≥ 3.20 and a C++17 compiler (Visual Studio 2022 on Windows, g++ on Linux / Raspberry Pi).
+The first build downloads nlohmann/json, IXWebSocket, Crow and Asio (and SQLite if it is not installed).
+
+```
+cmake -S server -B server/build
+cmake --build server/build --config Release
+```
+
+`vehicle_link.cpp` uses POSIX sockets, so `sheriff_vehicle` and `test_vehicle_link` are built on Linux / Raspberry Pi / macOS only.
+
+## Run
+
+```
+server/build/sheriff_server --port 8000 --key MYKEY            # or set SHERIFF_KEY; --db PATH for the database
+server/build/mock_sheriff --url "ws://127.0.0.1:8000/ws/vehicle?key=MYKEY" --auto-start
+server/build/sheriff_vehicle --url ws://127.0.0.1:8000/ws/vehicle --key MYKEY   # Linux / Pi
+```
+
+On Windows the programs are in `server/build/Release/`.
+
+Demos (start a server with its own database first, so `sheriff.db` is not touched):
+
+```
+server/build/sheriff_server --port 8124 --key demo --db console.db
+server/build/sheriff_console --port 8124 --key demo        # you type operator commands; "help" lists them
+
+server/build/sheriff_server --port 8123 --key demo --db demo.db
+server/build/sheriff_demo --port 8123 --key demo           # six scenarios, results as CSV in demo_results/
+```
+
+Replay a saved mission to the digital twin: `ws://HOST:8000/ws/replay?id=N&key=KEY&speed=2`
+(`speed` 1 = real time, 0 = as fast as possible; the last message is `{"type": "replay_done"}`).
+
+## Test
+
+```
+pip install -r requirements.txt          # only pytest
+pytest -q server/tests
+```
+
+The tests look for the programs in `server/build` (or `server/build/Release`, `server/build/Debug`);
+another folder can be given with `SHERIFF_BUILD_DIR`.
 
 Define API routes and telemetry format collaboratively in `../docs/integration.md` before treating them as a stable interface.

@@ -17,6 +17,13 @@ EXE = SERVER / "build" / ("validator_cli.exe" if sys.platform == "win32" else "v
 
 @pytest.fixture(scope="session")
 def program():
+    # use the program built with CMake (cmake --build server/build) if it is there
+    import os
+    base = Path(os.environ.get("SHERIFF_BUILD_DIR") or SERVER / "build")
+    for folder in (base, base / "Release", base / "Debug"):
+        for name in ("validator_cli.exe", "validator_cli"):
+            if (folder / name).is_file():
+                return folder / name
     if shutil.which("g++") is None:
         pytest.fail("g++ not found: install it and add it to PATH")
     EXE.parent.mkdir(exist_ok=True)

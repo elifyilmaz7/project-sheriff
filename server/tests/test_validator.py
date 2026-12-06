@@ -76,8 +76,8 @@ def telemetry(seq=1, **changes):
     """A correct telemetry message; tests change one field at a time."""
     msg = {"type": "telemetry", "source": "sheriff", "seq": seq, "t": 1.5, "phase": "PURSUIT",
            "visible": True, "det_source": "YOLO", "err_x": 40.0, "ex_norm": 0.125, "w": 120.0,
-           "conf": 0.9, "pan_deg": 10.0, "wheel_l": 0.6, "wheel_r": 0.4,
-           "motors_m4": [0.6, 0.6, 0.4, 0.4], "tof": [800, None, 1200], "battery_v": 11.8,
+           "conf": 0.9, "pan_deg": 10.0, "wheel_l": 60.0, "wheel_r": 40.0,
+           "motors_m4": [60.0, 60.0, 40.0, 40.0], "tof": [800, None, 1200], "battery_v": 11.8,
            "wd": 0, "capture_count_s": 0}
     msg.update(changes)
     return msg
@@ -113,8 +113,8 @@ def test_unknown_field(v):
 
 @pytest.mark.parametrize("field, value", [
     ("pan_deg", 90),                      # camera limit is 75 deg
-    ("wheel_l", 1.2),                     # wheel values are -1..1
-    ("motors_m4", [0.1, 0.1, 0.1]),       # needs 4 values
+    ("wheel_l", 120.0),                   # wheel values are -100..100 %
+    ("motors_m4", [10.0, 10.0, 10.0]),    # needs 4 values
     ("tof", [800, 2500, 100]),            # ToF max is 2000 mm
     ("battery_v", 30),
 ])
@@ -220,3 +220,10 @@ def test_servo_override(v):
 def test_override_needs_an_angle(v):
     msg = {"type": "SERVO_OVERRIDE", "cmd_id": 10, "servo_override_en": True}
     assert v.command(msg)["reason"] == "missing_field"
+
+
+@pytest.mark.parametrize("left, right", [(100.0, -100.0), (60, 45), (0, 0)])
+def test_wheel_values_are_percent(v, left, right):
+    # Control and Hardware send wheel commands in percent; full forward / reverse is still in range
+    msg = telemetry(wheel_l=left, wheel_r=right, motors_m4=[left, left, right, right])
+    assert v.vehicle(msg)["ok"]

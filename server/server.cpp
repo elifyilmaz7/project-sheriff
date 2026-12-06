@@ -1,10 +1,7 @@
 // server.cpp – Project SHERIFF ground-station server (C++ / Crow)
-// Storage entegre, SQLite'a telemetri/event/mission kaydeder.
 //
-// Derleme:
-//   g++ -std=c++17 -O2 server.cpp validator.cpp storage.cpp \
-//       -lpthread -lsqlite3 -o sheriff_server
-//   (libsqlite3-dev yoksa: sudo apt install libsqlite3-dev)
+// g++ -std=c++17 -O2 server.cpp validator.cpp storage.cpp \
+//     -lpthread -lsqlite3 -o sheriff_server
 
 #include "server.h"
 
@@ -13,6 +10,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
+#include <functional>
 
 namespace sheriff {
 
@@ -23,9 +21,15 @@ static void sleep_s(double s) {
 
 static std::string mission_timestamp() {
     std::time_t now = std::time(nullptr);
-    char buf[64];
-    std::strftime(buf, sizeof(buf), "mission %Y-%m-%d %H:%M:%S", std::localtime(&now));
-    return buf;
+    struct tm buf{};
+#ifdef _WIN32
+    localtime_s(&buf, &now);
+#else
+    localtime_r(&now, &buf);
+#endif
+    char out[64];
+    std::strftime(out, sizeof(out), "mission %Y-%m-%d %H:%M:%S", &buf);
+    return out;
 }
 
 
@@ -140,9 +144,9 @@ void LossCounter::reset() {
 
 // ── LinkMonitor ─────────────────────────────────────
 
-LinkMonitor::LinkMonitor(VehicleConn& vehicle, UIPool& ui, LossCounter& loss,
-                         const Config& cfg, Storage& storage)
-    : vehicle_(vehicle), ui_(ui), loss_(loss), cfg_(cfg), storage_(storage) {}
+LinkMonitor::LinkMonitor(VehicleConn& v, UIPool& u, LossCounter& l,
+                         const Config& c, Storage& s)
+    : vehicle_(v), ui_(u), loss_(l), cfg_(c), storage_(s) {}
 
 LinkMonitor::~LinkMonitor() { stop(); }
 
@@ -154,6 +158,7 @@ void LinkMonitor::start() {
 
 void LinkMonitor::stop() {
     running_ = false;
+    sleep_cv_.notify_all();
     if (heartbeat_thread_.joinable()) heartbeat_thread_.join();
     if (ping_thread_.joinable())      ping_thread_.join();
 }
@@ -169,7 +174,10 @@ void LinkMonitor::mark_restored(double t) {
 
 void LinkMonitor::heartbeat_loop() {
     while (running_) {
-        sleep_s(cfg_.link_check_s);
+        { std::unique_lock<std::mutex> lk(sleep_mtx_);
+          sleep_cv_.wait_for(lk, std::chrono::milliseconds(static_cast<int>(cfg_.link_check_s * 1000)),
+                             [this]{ return !running_.load(); }); }
+        if (!running_) break;
         std::lock_guard<std::mutex> lk(vehicle_.mtx);
         if (!vehicle_.connected) continue;
         double silence = vehicle_.silence_s();
@@ -187,12 +195,17 @@ void LinkMonitor::heartbeat_loop() {
 
 void LinkMonitor::ping_loop() {
     while (running_) {
-        sleep_s(cfg_.ping_interval_s);
+        { std::unique_lock<std::mutex> lk(sleep_mtx_);
+          sleep_cv_.wait_for(lk, std::chrono::milliseconds(static_cast<int>(cfg_.ping_interval_s * 1000)),
+                             [this]{ return !running_.load(); }); }
+        if (!running_) break;
         std::lock_guard<std::mutex> lk(vehicle_.mtx);
         if (!vehicle_.connected || vehicle_.link_lost) continue;
+
+        json p;
         { std::lock_guard<std::mutex> pl(ping_mtx_);
-          ping_id_++; ping_time_ = Clock::now(); }
-        json p; p["type"] = "ping"; p["id"] = ping_id_;
+          ping_id_++; ping_time_ = Clock::now();
+          p["type"] = "ping"; p["id"] = ping_id_; }   // ping_id_ kilidin içinde okunuyor
         vehicle_.send(p);
     }
 }
@@ -223,13 +236,20 @@ json LinkMonitor::link_msg(const std::string& status) const {
 
 // ── CommandHandler ──────────────────────────────────
 
-CommandHandler::CommandHandler(VehicleConn& vehicle, UIPool& ui, const Config& cfg)
-    : vehicle_(vehicle), ui_(ui), cfg_(cfg) {}
+CommandHandler::CommandHandler(VehicleConn& v, UIPool& u, const Config& c)
+    : vehicle_(v), ui_(u), cfg_(c) {}
 
 CommandHandler::~CommandHandler() {
     stopping_ = true;
     std::lock_guard<std::mutex> lk(threads_mtx_);
-    for (auto& t : bg_threads_) if (t.joinable()) t.join();
+    for (auto& tt : threads_)
+        if (tt.thread.joinable()) tt.thread.join();
+}
+
+void CommandHandler::spawn_thread(std::function<void(std::shared_ptr<std::atomic<bool>>)> fn) {
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    std::lock_guard<std::mutex> lk(threads_mtx_);
+    threads_.push_back({std::thread([fn, done]() { fn(done); done->store(true); }), done});
 }
 
 void CommandHandler::send(const json& cmd_data) {
@@ -242,31 +262,27 @@ void CommandHandler::send(const json& cmd_data) {
 
     std::string type = cmd_data.value("type", "");
     std::string action = cmd_data.value("action", "");
-    std::cout << "[CMD] sent " << type;
-    if (!action.empty()) std::cout << " " << action;
-    std::cout << " id=" << cmd_id << std::endl;
 
-    if (type == "COMMAND" && action == "STOP") {
-        std::lock_guard<std::mutex> lk(threads_mtx_);
-        bg_threads_.emplace_back(&CommandHandler::retry_stop, this, cmd_id, cmd_data);
-    }
-    { std::lock_guard<std::mutex> lk(threads_mtx_);
-      bg_threads_.emplace_back(&CommandHandler::ack_timeout, this, cmd_id); }
+    if (type == "COMMAND" && action == "STOP")
+        spawn_thread([this, cmd_id, cmd_data](auto done) { retry_stop(cmd_id, cmd_data, done); });
+
+    spawn_thread([this, cmd_id](auto done) { ack_timeout(cmd_id, done); });
 }
 
 void CommandHandler::handle_ack(const json& ack) {
     if (!ack.contains("cmd_id")) return;
     long long cmd_id = ack["cmd_id"].get<long long>();
-    bool ok = ack.value("ok", false);
+
     { std::lock_guard<std::mutex> lk(mtx);
       auto it = pending.find(cmd_id);
       if (it != pending.end()) it->second.acked = true; }
-    json m; m["type"]="ack"; m["cmd_id"]=cmd_id; m["ok"]=ok;
-    ui_.broadcast(m);
+
+    // ack'ı olduğu gibi UI'ya ilet (reason dahil)
+    ui_.broadcast(ack);
 }
 
-// mtx ve vehicle.mtx ayrı scope → deadlock yok
-void CommandHandler::retry_stop(long long cmd_id, json data) {
+void CommandHandler::retry_stop(long long cmd_id, json data,
+                                std::shared_ptr<std::atomic<bool>> /*done*/) {
     while (!stopping_) {
         sleep_s(cfg_.stop_retry_s);
         { std::lock_guard<std::mutex> lk(mtx);
@@ -277,7 +293,8 @@ void CommandHandler::retry_stop(long long cmd_id, json data) {
     }
 }
 
-void CommandHandler::ack_timeout(long long cmd_id) {
+void CommandHandler::ack_timeout(long long cmd_id,
+                                 std::shared_ptr<std::atomic<bool>> /*done*/) {
     sleep_s(cfg_.ack_timeout_s);
     bool timeout = false;
     { std::lock_guard<std::mutex> lk(mtx);
@@ -310,15 +327,26 @@ void CommandHandler::resend_stop(const json& stop_data) {
       pending[cmd_id] = pc; }
     { std::lock_guard<std::mutex> lk(vehicle_.mtx);
       vehicle_.send(stop_data); }
-    { std::lock_guard<std::mutex> lk(threads_mtx_);
-      bg_threads_.emplace_back(&CommandHandler::retry_stop, this, cmd_id, stop_data); }
+    spawn_thread([this, cmd_id, stop_data](auto done) { retry_stop(cmd_id, stop_data, done); });
 }
 
 void CommandHandler::cleanup() {
+    // eski pending komutları sil
     auto cutoff = Clock::now() - std::chrono::seconds(static_cast<int>(cfg_.cleanup_s));
-    std::lock_guard<std::mutex> lk(mtx);
-    for (auto it = pending.begin(); it != pending.end(); )
-        it = (it->second.sent_at < cutoff) ? pending.erase(it) : std::next(it);
+    { std::lock_guard<std::mutex> lk(mtx);
+      for (auto it = pending.begin(); it != pending.end(); )
+          it = (it->second.sent_at < cutoff) ? pending.erase(it) : std::next(it); }
+
+    // biten thread'leri join edip temizle
+    std::lock_guard<std::mutex> lk(threads_mtx_);
+    for (auto it = threads_.begin(); it != threads_.end(); ) {
+        if (it->done->load()) {
+            if (it->thread.joinable()) it->thread.join();
+            it = threads_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 
@@ -355,7 +383,13 @@ State::State(const Config& c)
       commands(vehicle, ui, cfg) {}
 
 void State::cleanup_loop() {
-    while (running) { sleep_s(cfg.cleanup_s); commands.cleanup(); }
+    while (running) {
+        std::unique_lock<std::mutex> lk(cleanup_mtx);
+        cleanup_cv.wait_for(lk, std::chrono::seconds(static_cast<int>(cfg.cleanup_s)),
+                            [this]{ return !running.load(); });
+        if (!running) break;
+        commands.cleanup();
+    }
 }
 
 void State::update_mission(const std::string& action, bool ok) {
@@ -373,6 +407,12 @@ void State::update_mission(const std::string& action, bool ok) {
 // ── run_server ──────────────────────────────────────
 
 void run_server(const Config& cfg) {
+    if (cfg.access_key.empty()) {
+        std::cerr << "HATA: Erişim anahtarı belirtilmedi.\n"
+                  << "  --key KEY veya SHERIFF_KEY=... kullanın.\n";
+        return;
+    }
+
     auto state = std::make_shared<State>(cfg);
     crow::SimpleApp app;
 
@@ -388,31 +428,41 @@ void run_server(const Config& cfg) {
 
         .onopen([state](crow::websocket::connection& conn) {
             std::vector<json> unacked;
-            { std::lock_guard<std::mutex> lk(state->vehicle.mtx);
-              if (state->vehicle.ws && state->vehicle.ws != &conn)
-                  try { state->vehicle.ws->close("replaced"); } catch (...) {}
-              unacked = state->commands.cancel_all();
-              state->vehicle.ws = &conn;
-              state->vehicle.connected = true;
-              state->vehicle.link_lost = false;
-              state->vehicle.touch();
-              state->validator.reset_seq();
-              state->loss.reset(); }
+            crow::websocket::connection* old_ws = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(state->vehicle.mtx);
+                old_ws = (state->vehicle.ws && state->vehicle.ws != &conn)
+                         ? state->vehicle.ws : nullptr;
+                unacked = state->commands.cancel_all();
+                state->vehicle.ws = &conn;
+                state->vehicle.connected = true;
+                state->vehicle.link_lost = false;
+                state->vehicle.touch();
+                { std::lock_guard<std::mutex> vl(state->validator_mtx);
+                  state->validator.reset_seq(); }
+                state->loss.reset();
+            }
+            // close eski ws'yi kilidin DIŞINDA yap → deadlock yok
+            if (old_ws) try { old_ws->close("replaced"); } catch (...) {}
+
             state->ui.broadcast(state->monitor.link_msg("CONNECTED"));
             for (auto& s : unacked) state->commands.resend_stop(s);
         })
 
         .onmessage([state](crow::websocket::connection&,
                            const std::string& data, bool) {
-            Result result = state->validator.check_vehicle(data);
+
+            Result result;
+            { std::lock_guard<std::mutex> lk(state->validator_mtx);
+              result = state->validator.check_vehicle(data); }
             if (!result.ok) return;
 
             { std::lock_guard<std::mutex> lk(state->vehicle.mtx);
               state->vehicle.touch(); }
 
-            json msg;
-            try { msg = json::parse(data); } catch (...) { return; }
-            std::string mt = result.msg_type;
+            // result.message zaten json, tekrar parse etmiyoruz
+            const json& msg = result.message;
+            const std::string& mt = result.msg_type;
 
             if (mt == "telemetry" || mt == "event" || mt == "heartbeat")
                 state->loss.record(msg.value("source",""), mt, msg.value("seq",0LL));
@@ -433,9 +483,8 @@ void run_server(const Config& cfg) {
                 state->ui.broadcast(msg);
                 state->storage.put_event(msg);
                 if (msg.value("event","") == "CAPTURE_LOGGED"
-                        && state->storage.mission_id().has_value()) {
+                        && state->storage.mission_id().has_value())
                     state->storage.end_mission("DONE");
-                }
             }
             else if (mt == "pong") {
                 state->monitor.handle_pong(msg);
@@ -484,10 +533,13 @@ void run_server(const Config& cfg) {
 
         .onmessage([state](crow::websocket::connection& conn,
                            const std::string& data, bool) {
-            Result result = state->validator.check_command(data);
+            Result result;
+            { std::lock_guard<std::mutex> lk(state->validator_mtx);
+              result = state->validator.check_command(data); }
+
             if (!result.ok) {
-                if (result.cmd_id > 0) {
-                    json n; n["type"]="ack"; n["cmd_id"]=result.cmd_id;
+                if (result.cmd_id.has_value()) {
+                    json n; n["type"]="ack"; n["cmd_id"]=*result.cmd_id;
                     n["ok"]=false; n["reason"]=result.reason;
                     try { conn.send_text(n.dump()); } catch (...) {}
                 }
@@ -495,14 +547,13 @@ void run_server(const Config& cfg) {
             }
             { std::lock_guard<std::mutex> lk(state->vehicle.mtx);
               if (!state->vehicle.connected) {
-                  json e; e["type"]="ack"; e["cmd_id"]=result.cmd_id;
+                  json e; e["type"]="ack";
+                  if (result.cmd_id.has_value()) e["cmd_id"]=*result.cmd_id;
                   e["ok"]=false; e["reason"]="vehicle_not_connected";
                   try { conn.send_text(e.dump()); } catch (...) {}
                   return;
               } }
-            json cmd;
-            try { cmd = json::parse(result.message); } catch (...) { return; }
-            state->commands.send(cmd);
+            state->commands.send(result.message);
         })
 
         .onclose([state](crow::websocket::connection& conn, const std::string&) {
@@ -533,6 +584,9 @@ void run_server(const Config& cfg) {
         auto rtt = state->monitor.rtt_ms();
         r["link"]["rtt_ms"] = rtt.has_value() ? json(*rtt) : json(nullptr);
         r["phase"] = state->phases.summary();
+        { std::lock_guard<std::mutex> lk(state->validator_mtx);
+          r["validator"]["accepted"] = state->validator.accepted();
+          r["validator"]["rejected"] = state->validator.rejected(); }
         r["ui_clients"] = state->ui.count();
         r["storage"] = state->storage.stats();
         { std::lock_guard<std::mutex> lk(state->commands.mtx);
@@ -550,8 +604,6 @@ void run_server(const Config& cfg) {
         return res;
     });
 
-    // ── /missions/<id> ──
-
     CROW_ROUTE(app, "/missions/<int>")([state](int id) {
         auto s = state->storage.mission_summary(static_cast<long long>(id));
         if (!s) {
@@ -565,6 +617,11 @@ void run_server(const Config& cfg) {
     });
 
     // ── /ws/replay?id=N&key=K ──
+
+    // replay bağlantılarının alive flag'leri (onclose'dan erişim için)
+    auto replay_map_mtx = std::make_shared<std::mutex>();
+    auto replay_map = std::make_shared<
+        std::map<crow::websocket::connection*, std::shared_ptr<ReplayCtx>>>();
 
     CROW_WEBSOCKET_ROUTE(app, "/ws/replay")
 
@@ -582,24 +639,43 @@ void run_server(const Config& cfg) {
             return true;
         })
 
-        .onopen([state](crow::websocket::connection& conn) {
+        .onopen([state, replay_map_mtx, replay_map](crow::websocket::connection& conn) {
             long long mid = static_cast<long long>(
                 reinterpret_cast<intptr_t>(conn.userdata()));
+
+            auto ctx = std::make_shared<ReplayCtx>();
+            { std::lock_guard<std::mutex> lk(*replay_map_mtx);
+              (*replay_map)[&conn] = ctx; }
+
             auto* cp = &conn;
-            std::thread([cp, state, mid]() {
+            std::thread([cp, state, mid, ctx]() {
                 state->storage.replay(mid,
-                    [cp](const json& m) -> bool {
+                    [cp, ctx](const json& m) -> bool {
+                        std::lock_guard<std::mutex> lk(ctx->mtx);
+                        if (!ctx->alive) return false;
                         try { cp->send_text(m.dump()); return true; }
-                        catch (...) { return false; }
+                        catch (...) { ctx->alive = false; return false; }
                     }, 1.0, 2.0);
-                json done; done["type"]="replay_done"; done["mission_id"]=mid;
-                try { cp->send_text(done.dump()); } catch (...) {}
-                try { cp->close("done"); } catch (...) {}
+                std::lock_guard<std::mutex> lk(ctx->mtx);
+                if (ctx->alive) {
+                    json done = {{"type","replay_done"},{"mission_id",mid}};
+                    try { cp->send_text(done.dump()); } catch (...) {}
+                    try { cp->close("done"); } catch (...) {}
+                }
             }).detach();
         })
 
         .onmessage([](crow::websocket::connection&, const std::string&, bool) {})
-        .onclose([](crow::websocket::connection&, const std::string&) {});
+        .onclose([replay_map_mtx, replay_map](crow::websocket::connection& conn, const std::string&) {
+            std::shared_ptr<ReplayCtx> ctx;
+            { std::lock_guard<std::mutex> lk(*replay_map_mtx);
+              auto it = replay_map->find(&conn);
+              if (it != replay_map->end()) { ctx = it->second; replay_map->erase(it); } }
+            if (ctx) {
+                std::lock_guard<std::mutex> lk(ctx->mtx);
+                ctx->alive = false;
+            }
+        });
 
     // ── start ──
 
@@ -615,7 +691,9 @@ void run_server(const Config& cfg) {
 
     app.port(state->cfg.port).multithreaded().run();
 
+    // shutdown: cleanup_loop hemen uyanır (cv), 30s beklemez
     state->running = false;
+    state->cleanup_cv.notify_all();
     state->monitor.stop();
     state->storage.stop();
     if (state->cleanup_thread.joinable()) state->cleanup_thread.join();
@@ -631,7 +709,7 @@ int main(int argc, char* argv[]) {
         std::string arg = argv[i];
         if      (arg == "--port"     && i+1 < argc) cfg.port = std::stoi(argv[++i]);
         else if (arg == "--key"      && i+1 < argc) cfg.access_key = argv[++i];
-        else if (arg == "--throttle" && i+1 < argc) cfg.ui_throttle_every = std::stoi(argv[++i]);
+        else if (arg == "--throttle" && i+1 < argc) cfg.ui_throttle_every = std::max(1, std::stoi(argv[++i]));
         else if (arg == "--db"       && i+1 < argc) cfg.db_path = argv[++i];
         else if (arg == "-h" || arg == "--help") {
             std::cout << "sheriff_server [--port N] [--key K] [--throttle N] [--db PATH]\n"
@@ -640,10 +718,14 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    const char* ek = std::getenv("SHERIFF_KEY");
-    if (ek && cfg.access_key == "sheriff2026") cfg.access_key = ek;
-    const char* ed = std::getenv("SHERIFF_DB");
-    if (ed && cfg.db_path == "sheriff.db") cfg.db_path = ed;
+    if (cfg.access_key.empty()) {
+        const char* ek = std::getenv("SHERIFF_KEY");
+        if (ek) cfg.access_key = ek;
+    }
+    if (cfg.db_path == "sheriff.db") {
+        const char* ed = std::getenv("SHERIFF_DB");
+        if (ed) cfg.db_path = ed;
+    }
 
     sheriff::run_server(cfg);
 }

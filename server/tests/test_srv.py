@@ -150,7 +150,7 @@ def test_t1_document_examples():
 
 @pytest.mark.xfail(strict=True, reason="DOCUMENT/SCHEMA MISMATCH: the examples in section 3 of the Server Module "
                    "Documentation still use vl_ref/vr_ref/vl/vr and vmax, but schemas.h now uses wheel_l/wheel_r "
-                   "(-1..1) and has no vmax. Update the document; then this test passes and the xfail mark "
+                   "(-100..100) and has no vmax. Update the document; then this test passes and the xfail mark "
                    "must be removed.")
 def test_t1_document_telemetry_example():
     with CppValidator() as v:

@@ -2,6 +2,7 @@
 
 #include "core/TelemetryStore.hpp"
 #include "net/WsTelemetryClient.hpp"
+#include "render3d/DigitalTwinRenderer.hpp"
 #include "ui/ControlConsolePanel.hpp"
 #include "ui/EventTimelinePanel.hpp"
 #include "ui/TelemetryChartsPanel.hpp"
@@ -24,13 +25,14 @@ class DashboardLayout {
   void RenderTopControlBar(const core::TelemetrySnapshot& snap);
   void RenderBottomStatusBar(const core::TelemetrySnapshot& snap);
 
-  void RenderTwinPanel(const core::TelemetrySnapshot& snap);
+  void RenderTwinPanel(const core::TelemetrySnapshot& snap, float dt);
   void RenderChartsPanel();
   void RenderConsolePanel(const core::TelemetrySnapshot& snap);
   void RenderTimelinePanel();
 
   core::TelemetryStore& store_;
   net::WsTelemetryClient& ws_client_;
+  render3d::DigitalTwinRenderer twin_renderer_;
   TelemetryChartsPanel charts_panel_;
   ControlConsolePanel console_panel_;
   EventTimelinePanel timeline_panel_;

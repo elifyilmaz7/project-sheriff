@@ -216,8 +216,9 @@ void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
   const double t_max = std::max(kWindowSec, last_t);
   const double t_min = t_max - kWindowSec;
 
+  // Give each plot card generous vertical height so the Y-axis is tall and easy to read
   const float avail_h = ImGui::GetContentRegionAvail().y;
-  const float per_card_h = std::max(145.0f, (avail_h - 24.0f) / 4.0f);
+  const float per_card_h = std::max(215.0f, (avail_h - 18.0f) / 4.0f);
 
   for (const auto& cfg : configs_) {
     RenderPlotCard(cfg, samples, t_min, t_max, per_card_h);
@@ -271,8 +272,9 @@ void TelemetryChartsPanel::RenderPlotCard(
   }
 
   std::optional<double> hovered_t = std::nullopt;
-  const float plot_h = std::max(82.0f, ImGui::GetContentRegionAvail().y - 24.0f);
+  const float plot_h = std::max(135.0f, ImGui::GetContentRegionAvail().y - 22.0f);
 
+  ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(8.0f, 4.0f));
   ImPlot::PushStyleColor(ImPlotCol_PlotBg, ImVec4(0.024f, 0.043f, 0.086f, 0.85f));
   ImPlot::PushStyleColor(ImPlotCol_PlotBorder, Palette::kBorderSubtle);
   ImPlot::PushStyleColor(ImPlotCol_AxisGrid, ImVec4(0.580f, 0.733f, 1.000f, 0.14f));
@@ -334,6 +336,7 @@ void TelemetryChartsPanel::RenderPlotCard(
     ImPlot::EndPlot();
   }
   ImPlot::PopStyleColor(4);
+  ImPlot::PopStyleVar();
 
   // Live or hovered numeric readout footer
   const core::TelemetryPacket* active_pkt = nullptr;

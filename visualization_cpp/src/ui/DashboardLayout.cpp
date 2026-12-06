@@ -49,12 +49,12 @@ void DashboardLayout::BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, La
   ImGui::DockBuilderSetNodeSize(dockspace_id, dock_size);
 
   ImGuiID dock_main = dockspace_id;
-  const float left_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.40f : 0.52f;
+  const float left_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.38f : 0.50f;
   ImGuiID dock_left = 0;
   ImGuiID dock_right = 0;
   ImGui::DockBuilderSplitNode(dock_main, ImGuiDir_Left, left_ratio, &dock_left, &dock_right);
 
-  const float right_top_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.66f : 0.56f;
+  const float right_top_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.68f : 0.58f;
   ImGuiID dock_right_top = 0;
   ImGuiID dock_right_bottom = 0;
   ImGui::DockBuilderSplitNode(dock_right, ImGuiDir_Up, right_top_ratio, &dock_right_top, &dock_right_bottom);
@@ -72,6 +72,7 @@ void DashboardLayout::BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, La
 
 void DashboardLayout::Render() {
   const core::TelemetrySnapshot snap = store_.GetSnapshot();
+  const float dt = ImGui::GetIO().DeltaTime;
 
   const ImGuiViewport* viewport = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -111,7 +112,7 @@ void DashboardLayout::Render() {
   RenderBottomStatusBar(snap);
   ImGui::End();
 
-  if (visible_twin_)     RenderTwinPanel(snap);
+  if (visible_twin_)     RenderTwinPanel(snap, dt);
   if (visible_charts_)   RenderChartsPanel();
   if (visible_console_)  RenderConsolePanel(snap);
   if (visible_timeline_) RenderTimelinePanel();
@@ -265,29 +266,10 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
   ImGui::PopStyleColor();
 }
 
-void DashboardLayout::RenderTwinPanel(const core::TelemetrySnapshot& snap) {
+void DashboardLayout::RenderTwinPanel(const core::TelemetrySnapshot& snap, float dt) {
   ImGui::Begin(kWinTwin, &visible_twin_);
   DrawPanelHeaderBanner(PanelRole::Spatial, "3D Kinematic & Sensor View", "POSE · FOV · TOF");
-  if (snap.latest) {
-    const auto& p = *snap.latest;
-    char dist_buf[32];
-    if (p.target_dist_m) {
-      std::snprintf(dist_buf, sizeof(dist_buf), "%.2f m", *p.target_dist_m);
-    } else {
-      std::snprintf(dist_buf, sizeof(dist_buf), "-- m");
-    }
-    ImGui::Text("Lock State: %s   |   Pan: %.1f deg   |   Dist: %s",
-                p.lock_state.c_str(),
-                p.pan_deg,
-                dist_buf);
-    ImGui::Text("ToF [L/C/R]: %d / %d / %d mm   |   Motors: [%.2f, %.2f, %.2f, %.2f]",
-                p.tof_mm[0], p.tof_mm[1], p.tof_mm[2],
-                p.motors_m4[0], p.motors_m4[1], p.motors_m4[2], p.motors_m4[3]);
-  }
-  ImGui::Spacing();
-  ImGui::TextColored(
-      Palette::kTextSecondary,
-      "Phase 4 Control & FSM Active — OpenGL 3D .glb renderer will attach here in Phase 5.");
+  twin_renderer_.RenderPanel(snap, dt);
   ImGui::End();
 }
 

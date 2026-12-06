@@ -31,3 +31,7 @@ coverage/
 visualization/node_modules/
 visualization/dist/
 visualization/src-tauri/target/
+
+visualization_cpp/build/
+visualization_cpp/exports/
+imgui.ini

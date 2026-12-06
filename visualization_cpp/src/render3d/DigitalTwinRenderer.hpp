@@ -1,12 +1,17 @@
 #pragma once
 
 #include "core/TelemetryStore.hpp"
+#include "net/CameraStreamClient.hpp"
 #include "render3d/GlFunctions.hpp"
 #include "render3d/GltfModel.hpp"
+#include "imgui.h"
 
 #include <glm/glm.hpp>
+#include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace sheriff::render3d {
 
@@ -24,6 +29,9 @@ class DigitalTwinRenderer {
   DigitalTwinRenderer(const DigitalTwinRenderer&) = delete;
   DigitalTwinRenderer& operator=(const DigitalTwinRenderer&) = delete;
 
+  void SetCaptureRangeM(float range_m) {
+    capture_range_m_ = std::clamp(range_m, 0.20f, 3.00f);
+  }
   void RenderPanel(const core::TelemetrySnapshot& snap, float dt);
 
  private:
@@ -31,15 +39,28 @@ class DigitalTwinRenderer {
   void EnsureFramebufferSize(int width, int height);
   void BuildStaticGeometries();
   void RenderScene(const core::TelemetrySnapshot& snap, float dt, int width, int height);
+  void UpdateAndDrawCameraPip(const core::TelemetrySnapshot& snap, ImVec2 canvas_min, float fw, float fh);
 
   bool initialized_ = false;
   bool init_failed_ = false;
+  float capture_range_m_ = 0.60f;
 
   GLuint fbo_ = 0;
   GLuint fbo_color_tex_ = 0;
   GLuint fbo_depth_rbo_ = 0;
   int fbo_width_ = 0;
   int fbo_height_ = 0;
+
+  // Live Camera PiP OpenGL Texture
+  net::CameraStreamClient cam_client_;
+  GLuint cam_tex_ = 0;
+  int cam_tex_w_ = 0;
+  int cam_tex_h_ = 0;
+  std::vector<std::uint8_t> cam_rgba_scratch_;
+  bool show_cam_pip_ = true;
+  bool expand_cam_pip_ = false;
+  char cam_ws_url_[160] = "ws://localhost:8000/ws/camera";
+  core::TelemetrySource last_telemetry_source_ = core::TelemetrySource::Sim;
 
   GLuint lit_program_ = 0;
   GLint loc_vp_ = -1;

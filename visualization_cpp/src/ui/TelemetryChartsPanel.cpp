@@ -1,4 +1,5 @@
 #include "ui/TelemetryChartsPanel.hpp"
+#include "ui/ControlConsolePanel.hpp"
 #include "ui/Theme.hpp"
 #include "implot.h"
 
@@ -206,7 +207,7 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
       PlotCardConfig{
           "target_range",
           "5. Target Range & Capture Threshold",
-          "Optical range to OUTLAW (capture: d<=0.60m, u=0, dd/dt=0)",
+          "Optical range to OUTLAW (capture: d<=cap_dist, u=0, dd/dt=0)",
           "Range (m)",
           0.0,
           3.0,
@@ -279,10 +280,17 @@ void TelemetryChartsPanel::RenderPlotCard(
   }
   ImGui::EndDisabled();
 
-  std::vector<double> ts;
-  ts.reserve(samples.size());
-  std::vector<std::size_t> visible_indices;
-  visible_indices.reserve(samples.size());
+  // Reusable scratch buffers to avoid per-frame heap reallocations
+  static std::vector<double> ts;
+  static std::vector<std::size_t> visible_indices;
+  static std::vector<double> ys;
+  static std::vector<double> dash_xs;
+  static std::vector<double> dash_ys;
+
+  ts.clear();
+  visible_indices.clear();
+  if (ts.capacity() < samples.size()) ts.reserve(samples.size());
+  if (visible_indices.capacity() < samples.size()) visible_indices.reserve(samples.size());
 
   for (std::size_t i = 0; i < samples.size(); ++i) {
     if (samples[i].t >= t_min - 0.15) {
@@ -307,9 +315,10 @@ void TelemetryChartsPanel::RenderPlotCard(
     ImPlot::SetupAxisLimits(ImAxis_Y1, cfg.y_min, cfg.y_max, ImPlotCond_Always);
     ImPlot::SetupAxisFormat(ImAxis_X1, "%.1fs");
 
-    // Threshold reference lines for ToF (300mm) and Target Range (0.60m)
+    // Threshold reference lines for ToF (300mm) and Target Range (live capture_dist_m)
     if (cfg.export_slug == "tof_distances" || cfg.export_slug == "target_range") {
-      const double ref_y = (cfg.export_slug == "tof_distances") ? 300.0 : 0.60;
+      const double cap_m = static_cast<double>(ControlConsolePanel::ActiveCaptureDistM());
+      const double ref_y = (cfg.export_slug == "tof_distances") ? 300.0 : cap_m;
       const ImVec4 ref_col = (cfg.export_slug == "tof_distances")
                                  ? ImVec4(0.89f, 0.34f, 0.34f, 0.70f)
                                  : ImVec4(0.18f, 0.76f, 0.53f, 0.70f);
@@ -323,11 +332,7 @@ void TelemetryChartsPanel::RenderPlotCard(
 
     const double nan_val = std::numeric_limits<double>::quiet_NaN();
     const double y_span = std::max(1e-6, cfg.y_max - cfg.y_min);
-
-    std::vector<double> ys;
-    std::vector<double> dash_xs;
-    std::vector<double> dash_ys;
-    ys.reserve(ts.size());
+    if (ys.capacity() < ts.size()) ys.reserve(ts.size());
 
     for (const auto& s : cfg.series) {
       ys.clear();

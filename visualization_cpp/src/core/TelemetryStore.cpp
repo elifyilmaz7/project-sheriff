@@ -4,6 +4,11 @@
 
 namespace sheriff::core {
 
+namespace {
+// Matches server link silence watchdog specification (3.0 s)
+constexpr double kWatchdogTimeoutSec = 3.0;
+}  // namespace
+
 TelemetryStore::TelemetryStore(std::size_t max_history)
     : max_history_(max_history) {
   RecordEventLocked(0.0, "INIT", "PATROL", "GCS telemetry store initialized");
@@ -15,6 +20,9 @@ void TelemetryStore::SetActiveSource(TelemetrySource source) {
   active_source_ = source;
   history_.clear();
   has_received_any_ = false;
+  server_link_lost_ = false;
+  server_loss_rate_ = 0.0;
+  server_rtt_ms_ = std::nullopt;
   measured_hz_ = 0.0;
   last_phase_.clear();
   connection_error_.clear();
@@ -65,10 +73,12 @@ void TelemetryStore::PushPacket(TelemetryPacket pkt, TelemetrySource packet_sour
   last_rx_time_ = now;
   has_received_any_ = true;
   transport_connected_ = true;
+  server_link_lost_ = false;
   connection_error_.clear();
 
   if (!pkt.ack.empty()) {
     last_ack_ = pkt.ack;
+    last_ack_ok_ = true;
   }
 
   if (last_phase_.empty()) {
@@ -79,10 +89,54 @@ void TelemetryStore::PushPacket(TelemetryPacket pkt, TelemetrySource packet_sour
     last_phase_ = pkt.phase;
   }
 
+  if (pkt.watchdog != 0) {
+    RecordEventLocked(pkt.t, pkt.phase, "WATCHDOG_TRIP", "Vehicle watchdog bit = 1");
+  }
+
   history_.push_back(std::move(pkt));
   while (history_.size() > max_history_) {
     history_.pop_front();
   }
+}
+
+void TelemetryStore::SetCommandAck(const std::string& ack_text, bool ok) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  last_ack_ = ack_text;
+  last_ack_ok_ = ok;
+  const double current_t = history_.empty() ? 0.0 : history_.back().t;
+  const std::string phase = last_phase_.empty() ? "CMD" : last_phase_;
+  RecordEventLocked(current_t, phase, ok ? "ACK_OK" : "ACK_REJECT", ack_text);
+}
+
+void TelemetryStore::NotifyLinkAlive() {
+  const auto now = std::chrono::steady_clock::now();
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (now < drop_until_) return;
+  last_rx_time_ = now;
+  has_received_any_ = true;
+  transport_connected_ = true;
+}
+
+void TelemetryStore::SetServerLinkStatus(bool link_lost, double loss_rate, std::optional<double> rtt_ms) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  server_link_lost_ = link_lost;
+  server_loss_rate_ = loss_rate;
+  server_rtt_ms_ = rtt_ms;
+  const double current_t = history_.empty() ? 0.0 : history_.back().t;
+  RecordEventLocked(
+      current_t,
+      last_phase_.empty() ? "LINK" : last_phase_,
+      link_lost ? "LINK_LOST" : "LINK_OK",
+      link_lost ? "Server reported LINK_LOST" : "Server reported CONNECTED");
+}
+
+void TelemetryStore::PushExternalEvent(
+    double t,
+    const std::string& phase,
+    const std::string& event_name,
+    const std::string& note) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  RecordEventLocked(t, phase, event_name, note);
 }
 
 void TelemetryStore::SetConnectionState(bool connected, const std::string& error_msg) {
@@ -99,7 +153,11 @@ void TelemetryStore::TriggerLinkDrop(float duration_s) {
   std::lock_guard<std::mutex> lock(mutex_);
   drop_until_ = now + std::chrono::milliseconds(static_cast<int>(duration_s * 1000.0f));
   const double current_t = history_.empty() ? 0.0 : history_.back().t;
-  RecordEventLocked(current_t, last_phase_.empty() ? "LINK" : last_phase_, "LINK_DROP", "Simulated telemetry drop injected");
+  RecordEventLocked(
+      current_t,
+      last_phase_.empty() ? "LINK" : last_phase_,
+      "LINK_DROP",
+      "Simulated telemetry drop injected");
 }
 
 void TelemetryStore::ClearHistory() {
@@ -119,8 +177,11 @@ TelemetrySnapshot TelemetryStore::GetSnapshot() const {
   TelemetrySnapshot snap;
   snap.source = active_source_;
   snap.last_ack = last_ack_;
+  snap.last_ack_ok = last_ack_ok_;
   snap.connection_error = connection_error_;
   snap.measured_hz = measured_hz_;
+  snap.server_rtt_ms = server_rtt_ms_;
+  snap.server_loss_rate = server_loss_rate_;
 
   if (!history_.empty()) {
     snap.latest = history_.back();
@@ -132,11 +193,14 @@ TelemetrySnapshot TelemetryStore::GetSnapshot() const {
 
   if (!transport_connected_ && active_source_ == TelemetrySource::WebSocket) {
     snap.status = LinkStatus::Disconnected;
+  } else if (server_link_lost_) {
+    snap.status = LinkStatus::LinkLost;
+    snap.measured_hz = 0.0;
   } else if (!has_received_any_) {
     snap.status = (active_source_ == TelemetrySource::Sim) ? LinkStatus::Connected : LinkStatus::Disconnected;
   } else {
     const double silence_s = std::chrono::duration<double>(now - last_rx_time_).count();
-    snap.status = (silence_s > 2.5) ? LinkStatus::LinkLost : LinkStatus::Connected;
+    snap.status = (silence_s > kWatchdogTimeoutSec) ? LinkStatus::LinkLost : LinkStatus::Connected;
     if (snap.status == LinkStatus::LinkLost) {
       snap.measured_hz = 0.0;
     }

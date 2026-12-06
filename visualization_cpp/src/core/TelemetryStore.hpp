@@ -19,8 +19,11 @@ struct TelemetrySnapshot {
   TelemetrySource source = TelemetrySource::Sim;
   double measured_hz = 0.0;
   std::string last_ack = "Ready";
+  bool last_ack_ok = true;
   std::string connection_error;
   float drop_remaining_s = 0.0f;
+  std::optional<double> server_rtt_ms;
+  double server_loss_rate = 0.0;
 };
 
 class TelemetryStore {
@@ -36,6 +39,11 @@ class TelemetryStore {
   void SendCommand(const std::string& json_payload);
 
   void PushPacket(TelemetryPacket pkt, TelemetrySource packet_source);
+  void SetCommandAck(const std::string& ack_text, bool ok);
+  void NotifyLinkAlive();
+  void SetServerLinkStatus(bool link_lost, double loss_rate, std::optional<double> rtt_ms);
+  void PushExternalEvent(double t, const std::string& phase, const std::string& event_name, const std::string& note);
+
   void SetConnectionState(bool connected, const std::string& error_msg = "");
   void TriggerLinkDrop(float duration_s = 10.0f);
   void ClearHistory();
@@ -55,8 +63,12 @@ class TelemetryStore {
 
   TelemetrySource active_source_ = TelemetrySource::Sim;
   bool transport_connected_ = true;
+  bool server_link_lost_ = false;
+  double server_loss_rate_ = 0.0;
+  std::optional<double> server_rtt_ms_;
   std::string connection_error_;
   std::string last_ack_ = "Ready";
+  bool last_ack_ok_ = true;
   std::string last_phase_;
 
   double measured_hz_ = 0.0;

@@ -15,7 +15,6 @@ namespace sheriff::render3d {
 
 namespace {
 constexpr float kPi = 3.14159265359f;
-constexpr float kCaptureRangeM = 0.60f;
 constexpr int kTofMaxMm = 2000;
 
 const char* kLitVertSrc = R"(
@@ -176,6 +175,9 @@ void DrawWorldLabel(
 }  // namespace
 
 DigitalTwinRenderer::~DigitalTwinRenderer() {
+  cam_client_.Disconnect();
+  if (cam_tex_) glDeleteTextures(1, &cam_tex_);
+
   sheriff_model_.Destroy();
   outlaw_model_.Destroy();
 
@@ -238,9 +240,16 @@ bool DigitalTwinRenderer::EnsureInitialized() {
 
   BuildStaticGeometries();
 
-  // Hardware-matched procedural 3D models (exact SHERIFF & OUTLAW geometry)
   sheriff_model_.BuildRealSheriff();
   outlaw_model_.BuildRealOutlaw();
+
+  glGenTextures(1, &cam_tex_);
+  glBindTexture(GL_TEXTURE_2D, cam_tex_);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_2D, 0);
 
   initialized_ = true;
   return true;
@@ -267,7 +276,6 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(2);
   gl::VertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex3D), reinterpret_cast<void*>(offsetof(Vertex3D, uv)));
 
-  // Soft ground contact shadow footprint under vehicles
   const glm::vec3 shadow_verts[6] = {
       {-0.115f, 0.0025f, -0.145f}, {-0.115f, 0.0025f, +0.145f}, {+0.115f, 0.0025f, +0.145f},
       {-0.115f, 0.0025f, -0.145f}, {+0.115f, 0.0025f, +0.145f}, {+0.115f, 0.0025f, -0.145f},
@@ -280,7 +288,6 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(0);
   gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
 
-  // Arena grid lines (10m x 10m, 0.5m spacing)
   std::vector<glm::vec3> grid_pts;
   for (int i = -10; i <= 10; ++i) {
     const float p = static_cast<float>(i) * 0.5f;
@@ -298,7 +305,6 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(0);
   gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
 
-  // Unit circle ring
   constexpr int kRingSegs = 64;
   std::vector<glm::vec3> ring_pts;
   for (int i = 0; i < kRingSegs; ++i) {
@@ -316,7 +322,6 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(0);
   gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
 
-  // Vehicle Body Axes: +X FWD (-Z GL), +Y LEFT (-X GL), +Z UP (+Y GL)
   const float ay = 0.014f;
   const std::array<glm::vec3, 18> axes_pts = {{
       {0.0f, ay, 0.0f},         {0.0f, ay, -0.55f},
@@ -337,7 +342,6 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(0);
   gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
 
-  // 60-degree camera FOV cone along -Z
   constexpr float kFovLen = 1.65f;
   const float fov_rad = std::tan(glm::radians(30.0f)) * kFovLen;
   constexpr int kConeSegs = 28;
@@ -358,7 +362,6 @@ void DigitalTwinRenderer::BuildStaticGeometries() {
   gl::EnableVertexAttribArray(0);
   gl::VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
 
-  // Dynamic buffers
   gl::GenVertexArrays(1, &bearing_vao_);
   gl::GenBuffers(1, &bearing_vbo_);
   gl::BindVertexArray(bearing_vao_);
@@ -425,6 +428,16 @@ void DigitalTwinRenderer::EnsureFramebufferSize(int width, int height) {
 }
 
 void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float dt) {
+  // Auto-manage camera stream lifecycle when switching between SIM and LIVE WS
+  if (snap.source != last_telemetry_source_) {
+    last_telemetry_source_ = snap.source;
+    if (snap.source == core::TelemetrySource::WebSocket && show_cam_pip_) {
+      cam_client_.Connect(cam_ws_url_);
+    } else if (snap.source == core::TelemetrySource::Sim) {
+      cam_client_.Disconnect();
+    }
+  }
+
   if (snap.latest && snap.latest->target_dist_m.has_value()) {
     const double cur_t = snap.latest->t;
     const double cur_d = *snap.latest->target_dist_m;
@@ -444,13 +457,25 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
 
   ImGui::TextColored(ui::Palette::kTextSecondary, "EGO FRAME (0,0)  |  MODELS: HW-CAD");
 
-  const float controls_w = 194.0f;
+  const float controls_w = 276.0f;
   const float right_x = ImGui::GetWindowWidth() - controls_w - 10.0f;
   if (right_x > ImGui::GetCursorPosX() + 10.0f) {
     ImGui::SameLine(right_x);
   } else {
     ImGui::SameLine();
   }
+
+  if (show_cam_pip_) ImGui::PushStyleColor(ImGuiCol_Button, ui::Palette::kStatusOk);
+  if (ImGui::Button("CAM PiP", ImVec2(72.0f, 0.0f))) {
+    show_cam_pip_ = !show_cam_pip_;
+    if (show_cam_pip_ && snap.source == core::TelemetrySource::WebSocket && !cam_client_.IsActive()) {
+      cam_client_.Connect(cam_ws_url_);
+    } else if (!show_cam_pip_) {
+      cam_client_.Disconnect();
+    }
+  }
+  if (show_cam_pip_) ImGui::PopStyleColor();
+  ImGui::SameLine();
 
   auto preset_btn = [&](const char* label, CameraPreset target) {
     const bool active = (preset_ == target);
@@ -508,9 +533,12 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
   const float fw = static_cast<float>(w);
   const float fh = static_cast<float>(h);
 
+  char cap_label[32];
+  std::snprintf(cap_label, sizeof(cap_label), "%.2fm CAP", capture_range_m_);
+
   DrawWorldLabel(dl, {0.0f, 0.05f, -0.62f}, last_vp_, canvas_min, fw, fh, "+X FWD", IM_COL32(235, 95, 95, 255));
   DrawWorldLabel(dl, {-0.50f, 0.05f, 0.0f}, last_vp_, canvas_min, fw, fh, "+Y LEFT", IM_COL32(75, 205, 130, 255));
-  DrawWorldLabel(dl, {0.16f, 0.02f, -kCaptureRangeM}, last_vp_, canvas_min, fw, fh, "0.6m CAP", IM_COL32(55, 200, 140, 255));
+  DrawWorldLabel(dl, {0.16f, 0.02f, -capture_range_m_}, last_vp_, canvas_min, fw, fh, cap_label, IM_COL32(55, 200, 140, 255));
   DrawWorldLabel(dl, {0.14f, 0.02f, -1.0f}, last_vp_, canvas_min, fw, fh, "1.0m", IM_COL32(150, 160, 175, 220));
   DrawWorldLabel(dl, {0.14f, 0.02f, -1.5f}, last_vp_, canvas_min, fw, fh, "1.5m", IM_COL32(150, 160, 175, 200));
   DrawWorldLabel(dl, {0.18f, 0.02f, -2.0f}, last_vp_, canvas_min, fw, fh, "2.0m ToF", IM_COL32(150, 160, 175, 200));
@@ -545,7 +573,7 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
                                ? std::max(std::abs(snap.latest->vl), std::abs(snap.latest->vr))
                                : 1.0;
   const bool in_range = snap.latest && snap.latest->target_dist_m.has_value() &&
-                        (*snap.latest->target_dist_m <= static_cast<double>(kCaptureRangeM) + 0.05);
+                        (*snap.latest->target_dist_m <= static_cast<double>(capture_range_m_) + 0.05);
   const bool drive_zero = (drive_mag < 0.05);
   const bool rate_zero = dist_rate_mps_.has_value() && (std::abs(*dist_rate_mps_) < 0.06);
   const bool stop_verified = in_range && drive_zero && rate_zero;
@@ -604,6 +632,116 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
   dl->AddRectFilled(bl_min, bl_max, hud_bg, 3.0f);
   dl->AddRect(bl_min, bl_max, hud_border, 3.0f);
   dl->AddText(ImVec2(bl_min.x + 9.0f, bl_min.y + 5.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), tof_line);
+
+  // Live Camera PiP Window (Bottom-Right Corner)
+  if (show_cam_pip_) {
+    UpdateAndDrawCameraPip(snap, canvas_min, fw, fh);
+  }
+}
+
+void DigitalTwinRenderer::UpdateAndDrawCameraPip(
+    const core::TelemetrySnapshot& snap,
+    ImVec2 canvas_min,
+    float fw,
+    float fh) {
+  if (snap.source == core::TelemetrySource::Sim) {
+    cam_client_.RenderSimPreview(snap, ImGui::GetTime());
+  }
+
+  const net::CameraFrameView view = cam_client_.ConsumeLatestRgba(cam_rgba_scratch_);
+  if (view.has_new_frame && view.width > 0 && view.height > 0 && cam_tex_ != 0) {
+    glBindTexture(GL_TEXTURE_2D, cam_tex_);
+    if (view.width != cam_tex_w_ || view.height != cam_tex_h_) {
+      cam_tex_w_ = view.width;
+      cam_tex_h_ = view.height;
+      glTexImage2D(
+          GL_TEXTURE_2D,
+          0,
+          GL_RGBA8,
+          cam_tex_w_,
+          cam_tex_h_,
+          0,
+          GL_RGBA,
+          GL_UNSIGNED_BYTE,
+          cam_rgba_scratch_.data());
+    } else {
+      glTexSubImage2D(
+          GL_TEXTURE_2D,
+          0,
+          0,
+          0,
+          cam_tex_w_,
+          cam_tex_h_,
+          GL_RGBA,
+          GL_UNSIGNED_BYTE,
+          cam_rgba_scratch_.data());
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+  }
+
+  const float max_pip_w = expand_cam_pip_ ? std::min(380.0f, fw * 0.56f) : std::min(248.0f, fw * 0.42f);
+  const float pip_w = std::max(160.0f, max_pip_w);
+  const float img_h = pip_w * (9.0f / 16.0f);
+  const bool is_live_ws = (snap.source == core::TelemetrySource::WebSocket);
+  const float header_h = 22.0f;
+  const float footer_h = is_live_ws ? 26.0f : 0.0f;
+  const float pip_h = header_h + img_h + footer_h;
+
+  // Keep above bottom-left ToF bar on narrow viewports
+  const float bottom_margin = (fw < 760.0f) ? 42.0f : 10.0f;
+  const ImVec2 pip_pos(canvas_min.x + fw - pip_w - 10.0f, canvas_min.y + fh - pip_h - bottom_margin);
+
+  ImGui::SetCursorScreenPos(pip_pos);
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.065f, 0.075f, 0.095f, 0.94f));
+  ImGui::PushStyleColor(ImGuiCol_Border, ui::Palette::kBorderActive);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 3.0f));
+  ImGui::BeginChild("CameraPipCard", ImVec2(pip_w, pip_h), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+  char cam_hdr[64];
+  std::snprintf(cam_hdr, sizeof(cam_hdr), "VISION [%s %.0ffps]", view.status_text.c_str(), view.fps);
+  ImGui::TextColored(view.connected ? ui::Palette::kStatusOk : ui::Palette::kTextSecondary, "%s", cam_hdr);
+
+  const float zoom_btn_w = 32.0f;
+  const float zoom_x = pip_w - zoom_btn_w - 6.0f;
+  if (zoom_x > ImGui::GetCursorPosX() + 6.0f) {
+    ImGui::SameLine(zoom_x);
+  } else {
+    ImGui::SameLine();
+  }
+  if (ImGui::SmallButton(expand_cam_pip_ ? "1X" : "2X")) {
+    expand_cam_pip_ = !expand_cam_pip_;
+  }
+
+  const float inner_w = pip_w - 8.0f;
+  const float inner_h = img_h - 4.0f;
+  if (cam_tex_w_ > 0 && cam_tex_h_ > 0 && cam_tex_ != 0) {
+    ImGui::Image(
+        static_cast<ImTextureID>(static_cast<std::intptr_t>(cam_tex_)),
+        ImVec2(inner_w, inner_h),
+        ImVec2(0.0f, 0.0f),
+        ImVec2(1.0f, 1.0f));
+  } else {
+    ImGui::Dummy(ImVec2(inner_w, inner_h));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 rmin = ImGui::GetItemRectMin();
+    const ImVec2 rmax = ImGui::GetItemRectMax();
+    dl->AddRectFilled(rmin, rmax, IM_COL32(14, 17, 23, 255));
+    dl->AddText(ImVec2(rmin.x + 10.0f, (rmin.y + rmax.y) * 0.5f - 7.0f), IM_COL32(140, 150, 165, 255), "Waiting for JPEG stream...");
+  }
+
+  if (is_live_ws) {
+    const float btn_w = 46.0f;
+    ImGui::SetNextItemWidth(std::max(80.0f, inner_w - btn_w - 4.0f));
+    ImGui::InputTextWithHint("##cam_url", "ws://localhost:8000/ws/camera", cam_ws_url_, sizeof(cam_ws_url_));
+    ImGui::SameLine();
+    if (ImGui::Button("Link", ImVec2(btn_w, 0.0f))) {
+      cam_client_.Connect(cam_ws_url_);
+    }
+  }
+
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor(2);
 }
 
 void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float dt, int width, int height) {
@@ -655,7 +793,6 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
         glm::rotate(glm::mat4(1.0f), -bearing_rad * 0.35f, glm::vec3(0.0f, 1.0f, 0.0f));
     last_outlaw_pos_ = outlaw_pos;
 
-    // Spin OUTLAW wheels gently when moving, stop in NOTIFY
     const double outlaw_spin = (snap.latest->phase == "NOTIFY") ? 0.0 : 0.45;
     const double outlaw_m4[4] = {outlaw_spin, outlaw_spin, outlaw_spin, outlaw_spin};
     outlaw_model_.UpdateKinematics(dt, outlaw_m4, 0.0f, false, false, false);
@@ -668,11 +805,11 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-  const glm::vec3 bg_color(0.071f, 0.078f, 0.094f);  // #121418
+  const glm::vec3 bg_color(0.071f, 0.078f, 0.094f);
   glClearColor(bg_color.r, bg_color.g, bg_color.b, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  // 1. Lit meshes (Ground, SHERIFF, OUTLAW) - uVp * uModel fixes all node transforms!
+  // 1. Lit meshes
   gl::UseProgram(lit_program_);
   gl::UniformMatrix4fv(loc_vp_, 1, GL_FALSE, glm::value_ptr(vp));
   gl::Uniform3fv(loc_fog_color_, 1, glm::value_ptr(bg_color));
@@ -697,7 +834,6 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
   // 2. Unlit overlays
   gl::UseProgram(unlit_program_);
 
-  // Contact shadows under vehicles
   glDepthMask(GL_FALSE);
   const glm::vec4 shadow_col(0.02f, 0.025f, 0.035f, 0.55f);
   gl::BindVertexArray(shadow_vao_);
@@ -720,7 +856,7 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
 
   // Concentric range rings
   gl::BindVertexArray(ring_vao_);
-  const std::array<float, 4> ring_radii = {kCaptureRangeM, 1.0f, 1.5f, 2.0f};
+  const std::array<float, 4> ring_radii = {capture_range_m_, 1.0f, 1.5f, 2.0f};
   for (std::size_t r_idx = 0; r_idx < ring_radii.size(); ++r_idx) {
     const float r = ring_radii[r_idx];
     const glm::mat4 rmvp = vp * glm::scale(glm::mat4(1.0f), glm::vec3(r, 1.0f, r));
@@ -732,7 +868,7 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
     glDrawArrays(GL_LINES, 0, ring_vertex_count_);
   }
 
-  // Body axes (+X red, +Y green, +Z blue)
+  // Body axes
   gl::UniformMatrix4fv(loc_unlit_mvp_, 1, GL_FALSE, glm::value_ptr(vp));
   gl::BindVertexArray(axes_vao_);
   const glm::vec4 ax_x(0.90f, 0.30f, 0.30f, 1.0f);
@@ -776,7 +912,7 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
     glDrawArrays(GL_LINES, 0, 2);
   }
 
-  // 3x VL53L0X ToF rays originating from physical front bumper sensors (-35°, 0°, +35°)
+  // 3x VL53L0X ToF rays
   const std::array<int, 3> tof_mm = snap.latest ? snap.latest->tof_mm : std::array<int, 3>{0, 0, 0};
   const float ray_angles[3] = {glm::radians(-35.0f), 0.0f, glm::radians(35.0f)};
   const float ray_x_offsets[3] = {-0.044f, 0.0f, +0.044f};

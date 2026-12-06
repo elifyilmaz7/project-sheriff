@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 
 namespace sheriff::net {
 
@@ -30,32 +31,46 @@ void SimTelemetryGenerator::Stop() {
 void SimTelemetryGenerator::HandleCommandJson(const std::string& json_payload) {
   try {
     const auto j = nlohmann::json::parse(json_payload);
-    const std::string cmd = j.value("cmd", j.value("action", ""));
+    const std::string msg_type = j.value("type", "");
+    const int cmd_id = j.value("cmd_id", 0);
 
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (cmd == "START_MISSION") {
-      mission_active_ = true;
-      manual_pan_override_ = false;
-      pending_ack_ = "ACK: START_MISSION";
-    } else if (cmd == "STOP_MISSION" || cmd == "STOP") {
-      mission_active_ = false;
-      pending_ack_ = "ACK: STOP_MISSION";
-    } else if (cmd == "SET_PARAMS") {
-      if (j.contains("u_max") && j["u_max"].is_number()) {
-        u_max_ = std::clamp(j["u_max"].get<double>(), 0.10, 1.00);
-      } else if (j.contains("vmax") && j["vmax"].is_number()) {
-        u_max_ = std::clamp(j["vmax"].get<double>(), 0.10, 1.00);
+    char ack_buf[96];
+
+    if (msg_type == "COMMAND") {
+      const std::string action = j.value("action", "");
+      if (action == "START_MISSION") {
+        mission_active_ = true;
+        manual_pan_override_ = false;
+        std::snprintf(ack_buf, sizeof(ack_buf), "ACK OK (#%d): START_MISSION", cmd_id);
+        pending_ack_ = ack_buf;
+      } else if (action == "STOP") {
+        mission_active_ = false;
+        std::snprintf(ack_buf, sizeof(ack_buf), "ACK OK (#%d): STOP", cmd_id);
+        pending_ack_ = ack_buf;
       }
-      pending_ack_ = "ACK: PARAMS UPDATED";
-    } else if (cmd == "SET_GIMBAL") {
-      if (j.contains("pan_deg") && j["pan_deg"].is_number()) {
-        manual_pan_deg_ = std::clamp(j["pan_deg"].get<double>(), -75.0, 75.0);
-        manual_pan_override_ = j.value("override", true);
+    } else if (msg_type == "TUNE_PARAMS") {
+      if (j.contains("vmax") && j["vmax"].is_number()) {
+        u_max_ = std::clamp(j["vmax"].get<double>() / 1.5, 0.10, 1.00);
       }
-      pending_ack_ = "ACK: GIMBAL SET";
-    } else if (cmd == "SET_ALERT") {
-      manual_alert_ = (j.value("al", 0) != 0) || j.value("alert", false);
-      pending_ack_ = manual_alert_ ? "ACK: STROBE ON" : "ACK: STROBE OFF";
+      if (j.contains("capture_dist_m") && j["capture_dist_m"].is_number()) {
+        capture_dist_m_ = std::clamp(j["capture_dist_m"].get<double>(), 0.20, 3.00);
+      }
+      if (j.contains("capture_time_s") && j["capture_time_s"].is_number()) {
+        capture_time_s_ = std::clamp(j["capture_time_s"].get<double>(), 1.0, 15.0);
+      }
+      std::snprintf(ack_buf, sizeof(ack_buf), "ACK OK (#%d): TUNE_PARAMS", cmd_id);
+      pending_ack_ = ack_buf;
+    } else if (msg_type == "SERVO_OVERRIDE") {
+      manual_pan_override_ = j.value("servo_override_en", false);
+      if (j.contains("servo_override_deg") && j["servo_override_deg"].is_number()) {
+        manual_pan_deg_ = std::clamp(j["servo_override_deg"].get<double>(), -75.0, 75.0);
+      }
+      std::snprintf(ack_buf, sizeof(ack_buf), "ACK OK (#%d): SERVO_OVERRIDE", cmd_id);
+      pending_ack_ = ack_buf;
+    } else if (msg_type == "SIM_STROBE") {
+      manual_alert_ = (j.value("al", 0) != 0);
+      pending_ack_ = manual_alert_ ? "SIM: STROBE ON" : "SIM: STROBE OFF";
     }
   } catch (...) {
     // Ignore malformed local command payloads
@@ -72,7 +87,9 @@ void SimTelemetryGenerator::RunLoop() {
     const auto frame_start = std::chrono::steady_clock::now();
 
     bool active = true;
-    double u_max = 0.85;
+    double u_max = 0.65;
+    double cap_dist = 0.60;
+    double cap_hold = 3.0;
     double manual_pan = 0.0;
     bool pan_override = false;
     bool manual_alert = false;
@@ -82,6 +99,8 @@ void SimTelemetryGenerator::RunLoop() {
       std::lock_guard<std::mutex> lock(state_mutex_);
       active = mission_active_;
       u_max = u_max_;
+      cap_dist = capture_dist_m_;
+      cap_hold = capture_time_s_;
       manual_pan = manual_pan_deg_;
       pan_override = manual_pan_override_;
       manual_alert = manual_alert_;
@@ -93,12 +112,18 @@ void SimTelemetryGenerator::RunLoop() {
     pkt.seq = ++seq;
     pkt.ack = ack_copy;
 
-    // 26-second repeating mission cycle ending in verified physical stop (u=0, dd/dt=0)
-    const double cycle = std::fmod(t, 26.0);
+    const double notify_start = 20.0;
+    const double total_cycle = notify_start + std::max(1.0, cap_hold);
+    const double cycle = std::fmod(t, total_cycle);
     bool stopped_capture = false;
 
+    const double stop_dist = std::max(0.22, cap_dist - 0.04);
+    const double approach_start_dist = std::max(stop_dist + 0.06, cap_dist + 0.04);
+    const double pursuit_start_dist = std::max(approach_start_dist + 0.45, 1.45);
+    const double acquire_start_dist = pursuit_start_dist + 0.50;
+
     if (!active) {
-      pkt.phase = "STANDBY";
+      pkt.phase = "PATROL";
       pkt.lock_state = "SEARCH";
       pkt.vl_ref = 0.0;
       pkt.vr_ref = 0.0;
@@ -119,11 +144,12 @@ void SimTelemetryGenerator::RunLoop() {
     } else if (cycle < 7.5) {
       pkt.phase = "ACQUIRE";
       pkt.lock_state = "KALMAN";
+      const double u_prog = (cycle - 4.0) / 3.5;
       const double err = 140.0 * std::exp(-(cycle - 4.0) * 0.70) * std::cos(t * 2.2);
       pkt.err_x = err;
       pkt.pan_deg = pan_override ? manual_pan : std::clamp(-err * 0.20 + 12.0 * std::sin(t * 0.8), -75.0, 75.0);
       pkt.heading_err_deg = pkt.pan_deg * 0.65;
-      pkt.target_dist_m = 1.85 - (cycle - 4.0) * 0.14;
+      pkt.target_dist_m = acquire_start_dist - (acquire_start_dist - pursuit_start_dist) * u_prog;
       pkt.vl_ref = std::clamp(0.62 * u_max + pkt.heading_err_deg * 0.004, -1.0, 1.0);
       pkt.vr_ref = std::clamp(0.62 * u_max - pkt.heading_err_deg * 0.004, -1.0, 1.0);
     } else if (cycle < 17.5) {
@@ -134,30 +160,29 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = err;
       pkt.pan_deg = pan_override ? manual_pan : std::clamp(22.0 * std::sin(t * 0.65) * (1.0 - 0.75 * u_prog), -75.0, 75.0);
       pkt.heading_err_deg = pkt.pan_deg * 0.60;
-      pkt.target_dist_m = 1.36 - 0.82 * u_prog;
+      pkt.target_dist_m = pursuit_start_dist - (pursuit_start_dist - approach_start_dist) * u_prog;
       const double base_u = std::clamp((0.88 - 0.52 * u_prog) * u_max, 0.15, 1.0);
       const double turn = std::clamp(pkt.heading_err_deg * 0.006, -0.30, 0.30);
       pkt.vl_ref = std::clamp(base_u + turn, -1.0, 1.0);
       pkt.vr_ref = std::clamp(base_u - turn, -1.0, 1.0);
-    } else if (cycle < 20.0) {
+    } else if (cycle < notify_start) {
       pkt.phase = "APPROACH";
       pkt.lock_state = "LOCKED";
       const double u_prog = (cycle - 17.5) / 2.5;
       pkt.err_x = 4.0 * (1.0 - u_prog);
       pkt.pan_deg = pan_override ? manual_pan : (2.5 * (1.0 - u_prog));
       pkt.heading_err_deg = pkt.pan_deg * 0.5;
-      pkt.target_dist_m = 0.54 - 0.04 * u_prog;
+      pkt.target_dist_m = approach_start_dist - (approach_start_dist - stop_dist) * u_prog;
       const double decel = 0.22 * (1.0 - u_prog) * u_max;
       pkt.vl_ref = decel;
       pkt.vr_ref = decel;
     } else {
-      // Verified physical capture: SHERIFF stops (u=0) and target stays stationary (dd/dt=0)
       pkt.phase = "NOTIFY";
       pkt.lock_state = "LOCKED";
       pkt.err_x = 0.0;
       pkt.pan_deg = pan_override ? manual_pan : 0.0;
       pkt.heading_err_deg = 0.0;
-      pkt.target_dist_m = 0.50;
+      pkt.target_dist_m = stop_dist;
       pkt.vl_ref = 0.0;
       pkt.vr_ref = 0.0;
       stopped_capture = true;
@@ -174,7 +199,6 @@ void SimTelemetryGenerator::RunLoop() {
     pkt.motors_m4 = {pkt.vl, pkt.vl, pkt.vr, pkt.vr};
     pkt.alert = manual_alert || (pkt.phase == "NOTIFY");
 
-    // Realistic 3x VL53L0X ToF readings [Left -35°, Center 0°, Right +35°] (0 = clear >2000mm)
     const int center_mm = (pkt.target_dist_m.has_value() && std::abs(pkt.pan_deg) < 20.0 && *pkt.target_dist_m <= 2.0)
                               ? static_cast<int>(std::clamp(*pkt.target_dist_m * 1000.0, 180.0, 2000.0))
                               : 0;

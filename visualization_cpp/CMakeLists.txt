@@ -49,7 +49,7 @@ FetchContent_Declare(
 set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(nlohmann_json)
 
-# 5. IXWebSocket (Live WebSocket telemetry client)
+# 5. IXWebSocket (Live WebSocket telemetry & camera client)
 FetchContent_Declare(
   ixwebsocket
   GIT_REPOSITORY https://github.com/machinezone/IXWebSocket.git
@@ -71,7 +71,7 @@ FetchContent_Declare(
 set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(glm)
 
-# 7. tinygltf (Blender .glb / .gltf asset loader)
+# 7. tinygltf (Includes stb_image for JPEG camera decoding)
 FetchContent_Declare(
   tinygltf
   GIT_REPOSITORY https://github.com/syoyo/tinygltf.git
@@ -109,6 +109,7 @@ add_executable(sheriff_gcs
   src/core/TelemetryStore.cpp
   src/net/SimTelemetryGenerator.cpp
   src/net/WsTelemetryClient.cpp
+  src/net/CameraStreamClient.cpp
   src/render3d/GlFunctions.cpp
   src/render3d/GltfModel.cpp
   src/render3d/DigitalTwinRenderer.cpp
@@ -139,13 +140,4 @@ if(MSVC)
   target_compile_options(sheriff_gcs PRIVATE /W4 /utf-8)
 else()
   target_compile_options(sheriff_gcs PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# Copy .glb 3D assets next to the executable if present in ../visualization/public/models
-set(SHERIFF_MODELS_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../visualization/public/models")
-if(EXISTS "${SHERIFF_MODELS_SRC}")
-  add_custom_command(TARGET sheriff_gcs POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:sheriff_gcs>/models"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${SHERIFF_MODELS_SRC}" "$<TARGET_FILE_DIR:sheriff_gcs>/models"
-  )
 endif()

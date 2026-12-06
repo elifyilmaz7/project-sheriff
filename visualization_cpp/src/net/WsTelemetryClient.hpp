@@ -3,6 +3,7 @@
 #include "core/TelemetryStore.hpp"
 
 #include <ixwebsocket/IXWebSocket.h>
+#include <atomic>
 #include <string>
 
 namespace sheriff::net {
@@ -21,7 +22,7 @@ class WsTelemetryClient {
 
   core::TelemetryStore& store_;
   ix::WebSocket ws_;
-  bool active_ = false;
+  std::atomic<bool> active_{false};
 };
 
 }  // namespace sheriff::net

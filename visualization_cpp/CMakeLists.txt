@@ -141,3 +141,8 @@ if(MSVC)
 else()
   target_compile_options(sheriff_gcs PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+add_executable(test_scenarios src/test_scenarios.cpp)
+target_compile_features(test_scenarios PRIVATE cxx_std_20)
+target_include_directories(test_scenarios PRIVATE ${stb_SOURCE_DIR})
+target_link_libraries(test_scenarios PRIVATE ixwebsocket)

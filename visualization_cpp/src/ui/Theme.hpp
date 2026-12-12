@@ -12,20 +12,20 @@ enum class PanelRole {
 };
 
 struct Palette {
-  static constexpr ImVec4 kCanvasBg       = ImVec4(0.067f, 0.075f, 0.090f, 1.00f); // #111317
-  static constexpr ImVec4 kBarBg          = ImVec4(0.094f, 0.106f, 0.125f, 1.00f); // #181b20
-  static constexpr ImVec4 kPanelBg        = ImVec4(0.098f, 0.110f, 0.129f, 1.00f); // #191c21
-  static constexpr ImVec4 kPanelHeaderBg  = ImVec4(0.118f, 0.133f, 0.161f, 1.00f); // #1e2229
-  static constexpr ImVec4 kSubcardBg      = ImVec4(0.075f, 0.086f, 0.106f, 1.00f); // #13161b
-  static constexpr ImVec4 kBorderSubtle   = ImVec4(0.173f, 0.192f, 0.227f, 1.00f); // #2c313a
-  static constexpr ImVec4 kBorderActive   = ImVec4(0.282f, 0.318f, 0.380f, 1.00f); // #485161
-  static constexpr ImVec4 kAccentPrimary  = ImVec4(0.184f, 0.435f, 0.800f, 1.00f); // #2f6fcc
-  static constexpr ImVec4 kAccentHover    = ImVec4(0.320f, 0.560f, 0.890f, 1.00f); // #528fe3
-  static constexpr ImVec4 kTextPrimary    = ImVec4(0.902f, 0.910f, 0.925f, 1.00f); // #e6e8ec
-  static constexpr ImVec4 kTextSecondary  = ImVec4(0.580f, 0.616f, 0.675f, 1.00f); // #949dac
-  static constexpr ImVec4 kStatusOk       = ImVec4(0.180f, 0.765f, 0.533f, 1.00f); // #2ec388
-  static constexpr ImVec4 kStatusWarn     = ImVec4(0.918f, 0.686f, 0.188f, 1.00f); // #eaaf30
-  static constexpr ImVec4 kStatusDanger   = ImVec4(0.890f, 0.345f, 0.345f, 1.00f); // #e35858
+  static constexpr ImVec4 kCanvasBg       = ImVec4(0.933f, 0.941f, 0.953f, 1.00f); // #eef0f3
+  static constexpr ImVec4 kBarBg          = ImVec4(0.965f, 0.969f, 0.976f, 1.00f); // #f6f7f9
+  static constexpr ImVec4 kPanelBg        = ImVec4(0.980f, 0.982f, 0.988f, 1.00f); // #fafbfc
+  static constexpr ImVec4 kPanelHeaderBg  = ImVec4(0.925f, 0.933f, 0.945f, 1.00f); // #eceef1
+  static constexpr ImVec4 kSubcardBg      = ImVec4(1.000f, 1.000f, 1.000f, 1.00f); // #ffffff
+  static constexpr ImVec4 kBorderSubtle   = ImVec4(0.816f, 0.835f, 0.867f, 1.00f); // #d0d5dd
+  static constexpr ImVec4 kBorderActive   = ImVec4(0.596f, 0.635f, 0.702f, 1.00f); // #98a2b3
+  static constexpr ImVec4 kAccentPrimary  = ImVec4(0.114f, 0.373f, 0.839f, 1.00f); // #1d5fd6
+  static constexpr ImVec4 kAccentHover    = ImVec4(0.086f, 0.306f, 0.718f, 1.00f); // #164eb7
+  static constexpr ImVec4 kTextPrimary    = ImVec4(0.094f, 0.110f, 0.137f, 1.00f); // #181c23
+  static constexpr ImVec4 kTextSecondary  = ImVec4(0.345f, 0.376f, 0.431f, 1.00f); // #58606e
+  static constexpr ImVec4 kStatusOk       = ImVec4(0.055f, 0.545f, 0.341f, 1.00f); // #0e8b57
+  static constexpr ImVec4 kStatusWarn     = ImVec4(0.769f, 0.459f, 0.024f, 1.00f); // #c47506
+  static constexpr ImVec4 kStatusDanger   = ImVec4(0.804f, 0.169f, 0.169f, 1.00f); // #cd2b2b
 };
 
 void ApplyNavyGlassTheme();

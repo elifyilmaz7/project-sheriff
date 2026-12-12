@@ -1,3 +1,12 @@
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#endif
+
 #include <ixwebsocket/IXNetSystem.h>
 #include <ixwebsocket/IXWebSocketServer.h>
 
@@ -18,6 +27,9 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+
+#undef min
+#undef max
 
 struct SimState {
     bool mission_active = true;

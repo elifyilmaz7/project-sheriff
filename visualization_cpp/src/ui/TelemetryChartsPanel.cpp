@@ -110,8 +110,8 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
   configs_ = {
       PlotCardConfig{
           "wheel_drive_output",
-          "1. Wheel Drive Output (Open-Loop)",
-          "Proportional left/right effort u_L, u_R [-1..+1]",
+          "Wheel Drive (uL, uR)",
+          "",
           "Effort (u)",
           -0.2,
           1.1,
@@ -134,8 +134,8 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
           }},
       PlotCardConfig{
           "tof_distances",
-          "2. VL53L0X ToF Obstacle Ranges",
-          "Left (-35 deg), Center (0 deg), Right (+35 deg)",
+          "ToF Obstacle Ranges (mm)",
+          "",
           "Range (mm)",
           0.0,
           2050.0,
@@ -165,8 +165,8 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
           }},
       PlotCardConfig{
           "lateral_tracking_error",
-          "3. Vision Lateral Tracking Error",
-          "Horizontal pixel offset from image center (err_x)",
+          "Lateral Tracking Error (px)",
+          "",
           "Error (px)",
           -320.0,
           320.0,
@@ -182,8 +182,8 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
           }},
       PlotCardConfig{
           "gimbal_heading_angles",
-          "4. Camera Pan Servo & Heading Error",
-          "Turret azimuth vs vehicle heading offset",
+          "Camera Pan & Heading (deg)",
+          "",
           "Angle (deg)",
           -80.0,
           80.0,
@@ -206,8 +206,8 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
           }},
       PlotCardConfig{
           "target_range",
-          "5. Target Range & Capture Threshold",
-          "Optical range to OUTLAW (capture: d<=cap_dist, u=0, dd/dt=0)",
+          "Target Range (m)",
+          "",
           "Range (m)",
           0.0,
           3.0,
@@ -227,13 +227,8 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
 void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
   const auto samples = store.GetHistoryCopy();
 
-  ImGui::TextColored(
-      Palette::kTextSecondary,
-      "10 s sliding window - hover for exact readout or export CSV.");
-
   if (!status_banner_.empty() && ImGui::GetTime() < status_expire_time_) {
-    ImGui::SameLine();
-    ImGui::TextColored(Palette::kStatusOk, " | %s", status_banner_.c_str());
+    ImGui::TextColored(Palette::kStatusOk, "%s", status_banner_.c_str());
   }
 
   const double last_t = samples.empty() ? 0.0 : samples.back().t;
@@ -241,7 +236,7 @@ void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
   const double t_min = t_max - kWindowSec;
 
   const float avail_h = ImGui::GetContentRegionAvail().y;
-  const float per_card_h = std::max(185.0f, (avail_h - 18.0f) / 3.0f);
+  const float per_card_h = std::max(175.0f, (avail_h - 14.0f) / 3.0f);
 
   for (const auto& cfg : configs_) {
     RenderPlotCard(cfg, samples, t_min, t_max, per_card_h);
@@ -259,10 +254,8 @@ void TelemetryChartsPanel::RenderPlotCard(
   ImGui::BeginChild("PlotCard", ImVec2(0.0f, card_height), true);
 
   ImGui::TextUnformatted(cfg.title.c_str());
-  ImGui::SameLine();
-  ImGui::TextColored(Palette::kTextSecondary, "%s", cfg.subtitle.c_str());
 
-  const float btn_w = 72.0f;
+  const float btn_w = 56.0f;
   const float right_x = ImGui::GetWindowWidth() - btn_w - 10.0f;
   if (right_x > ImGui::GetCursorPosX() + 10.0f) {
     ImGui::SameLine(right_x);
@@ -280,7 +273,6 @@ void TelemetryChartsPanel::RenderPlotCard(
   }
   ImGui::EndDisabled();
 
-  // Reusable scratch buffers to avoid per-frame heap reallocations
   static std::vector<double> ts;
   static std::vector<std::size_t> visible_indices;
   static std::vector<double> ys;
@@ -303,25 +295,29 @@ void TelemetryChartsPanel::RenderPlotCard(
   const float plot_h = std::max(115.0f, ImGui::GetContentRegionAvail().y - 22.0f);
 
   ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(8.0f, 4.0f));
-  ImPlot::PushStyleColor(ImPlotCol_PlotBg, ImVec4(0.055f, 0.067f, 0.086f, 1.00f));
-  ImPlot::PushStyleColor(ImPlotCol_PlotBorder, Palette::kBorderSubtle);
-  ImPlot::PushStyleColor(ImPlotCol_AxisGrid, ImVec4(0.45f, 0.49f, 0.56f, 0.16f));
-  ImPlot::PushStyleColor(ImPlotCol_AxisText, Palette::kTextSecondary);
+  ImPlot::PushStyleColor(ImPlotCol_PlotBg,     ImVec4(0.992f, 0.994f, 0.998f, 1.00f));
+  ImPlot::PushStyleColor(ImPlotCol_PlotBorder, ImVec4(0.760f, 0.785f, 0.825f, 1.00f));
+  ImPlot::PushStyleColor(ImPlotCol_AxisGrid,   ImVec4(0.700f, 0.730f, 0.785f, 1.00f));
+  ImPlot::PushStyleColor(ImPlotCol_AxisTick,   ImVec4(0.450f, 0.480f, 0.540f, 0.85f));
+  ImPlot::PushStyleColor(ImPlotCol_AxisText,   Palette::kTextSecondary);
 
   const std::string plot_id = "##plot_" + cfg.export_slug;
-  if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, plot_h), ImPlotFlags_NoTitle | ImPlotFlags_NoLegend)) {
-    ImPlot::SetupAxes("Time t (s)", cfg.y_axis_label.c_str(), ImPlotAxisFlags_None, ImPlotAxisFlags_Lock);
+
+  if (ImPlot::BeginPlot(
+          plot_id.c_str(),
+          ImVec2(-1.0f, plot_h),
+          ImPlotFlags_NoTitle | ImPlotFlags_NoLegend | ImPlotFlags_NoMouseText)) {
+    ImPlot::SetupAxes(nullptr, cfg.y_axis_label.c_str(), ImPlotAxisFlags_None, ImPlotAxisFlags_Lock);
     ImPlot::SetupAxisLimits(ImAxis_X1, t_min, t_max, ImPlotCond_Always);
     ImPlot::SetupAxisLimits(ImAxis_Y1, cfg.y_min, cfg.y_max, ImPlotCond_Always);
     ImPlot::SetupAxisFormat(ImAxis_X1, "%.1fs");
 
-    // Threshold reference lines for ToF (300mm) and Target Range (live capture_dist_m)
     if (cfg.export_slug == "tof_distances" || cfg.export_slug == "target_range") {
       const double cap_m = static_cast<double>(ControlConsolePanel::ActiveCaptureDistM());
       const double ref_y = (cfg.export_slug == "tof_distances") ? 300.0 : cap_m;
       const ImVec4 ref_col = (cfg.export_slug == "tof_distances")
-                                 ? ImVec4(0.89f, 0.34f, 0.34f, 0.70f)
-                                 : ImVec4(0.18f, 0.76f, 0.53f, 0.70f);
+                                 ? ImVec4(0.89f, 0.34f, 0.34f, 0.75f)
+                                 : ImVec4(0.18f, 0.76f, 0.53f, 0.75f);
       const double rx[2] = {t_min, t_max};
       const double ry[2] = {ref_y, ref_y};
       ImPlotSpec ref_spec;
@@ -364,13 +360,13 @@ void TelemetryChartsPanel::RenderPlotCard(
       const ImVec2 p_top = ImPlot::PlotToPixels(*hovered_t, cfg.y_max);
       const ImVec2 p_bot = ImPlot::PlotToPixels(*hovered_t, cfg.y_min);
       ImPlot::PushPlotClipRect();
-      ImPlot::GetPlotDrawList()->AddLine(p_top, p_bot, IM_COL32(160, 170, 185, 180), 1.0f);
+      ImPlot::GetPlotDrawList()->AddLine(p_top, p_bot, IM_COL32(180, 185, 195, 190), 1.0f);
       ImPlot::PopPlotClipRect();
     }
 
     ImPlot::EndPlot();
   }
-  ImPlot::PopStyleColor(4);
+  ImPlot::PopStyleColor(5);
   ImPlot::PopStyleVar();
 
   const core::TelemetryPacket* active_pkt = nullptr;

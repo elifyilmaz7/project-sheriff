@@ -8,20 +8,20 @@ namespace sheriff::ui {
 
 namespace {
 void DrawPhaseBadge(const std::string& phase) {
-  ImVec4 bg(0.14f, 0.16f, 0.20f, 1.00f);
-  ImVec4 fg(0.78f, 0.81f, 0.86f, 1.00f);
+  ImVec4 bg(0.91f, 0.93f, 0.95f, 1.00f);
+  ImVec4 fg(0.24f, 0.28f, 0.34f, 1.00f);
 
   if (phase == "PURSUIT" || phase == "APPROACH") {
-    bg = ImVec4(0.08f, 0.22f, 0.16f, 1.00f);
+    bg = ImVec4(0.85f, 0.96f, 0.90f, 1.00f);
     fg = Palette::kStatusOk;
   } else if (phase == "ACQUIRE") {
-    bg = ImVec4(0.10f, 0.18f, 0.26f, 1.00f);
-    fg = Palette::kAccentHover;
+    bg = ImVec4(0.86f, 0.92f, 0.99f, 1.00f);
+    fg = Palette::kAccentPrimary;
   } else if (phase == "NOTIFY") {
-    bg = ImVec4(0.26f, 0.19f, 0.07f, 1.00f);
+    bg = ImVec4(0.99f, 0.94f, 0.83f, 1.00f);
     fg = Palette::kStatusWarn;
-  } else if (phase == "LINK_DROP") {
-    bg = ImVec4(0.28f, 0.10f, 0.11f, 1.00f);
+  } else if (phase == "LINK_DROP" || phase == "LOST") {
+    bg = ImVec4(0.99f, 0.88f, 0.88f, 1.00f);
     fg = Palette::kStatusDanger;
   }
 
@@ -33,7 +33,7 @@ void DrawPhaseBadge(const std::string& phase) {
 
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(pos, box_max, ImGui::ColorConvertFloat4ToU32(bg), 2.0f);
-  dl->AddRect(pos, box_max, ImGui::ColorConvertFloat4ToU32(ImVec4(fg.x, fg.y, fg.z, 0.35f)), 2.0f);
+  dl->AddRect(pos, box_max, ImGui::ColorConvertFloat4ToU32(ImVec4(fg.x, fg.y, fg.z, 0.45f)), 2.0f);
   dl->AddText(ImVec2(pos.x + pad_x, pos.y + pad_y), ImGui::ColorConvertFloat4ToU32(fg), phase.c_str());
 
   ImGui::Dummy(ImVec2(text_size.x + pad_x * 2.0f, text_size.y + pad_y * 2.0f));

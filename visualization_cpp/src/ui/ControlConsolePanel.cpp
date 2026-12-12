@@ -52,8 +52,9 @@ void ControlConsolePanel::SendGimbalCommand(core::TelemetryStore& store) {
 
 void ControlConsolePanel::Render(core::TelemetryStore& store, const core::TelemetrySnapshot& snap) {
   // 1. Mission Action Buttons (schemas.py -> Command: action = "START_MISSION" | "STOP")
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.09f, 0.34f, 0.23f, 1.00f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.12f, 0.44f, 0.30f, 1.00f));
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.54f, 0.34f, 1.00f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.05f, 0.46f, 0.29f, 1.00f));
+  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
   if (ImGui::Button("START", ImVec2(78.0f, 24.0f))) {
     manual_pan_override_ = false;
     nlohmann::json cmd = {
@@ -63,11 +64,12 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
     };
     store.SendCommand(cmd.dump());
   }
-  ImGui::PopStyleColor(2);
+  ImGui::PopStyleColor(3);
 
   ImGui::SameLine();
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.12f, 0.13f, 1.00f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.16f, 0.17f, 1.00f));
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.80f, 0.18f, 0.18f, 1.00f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.14f, 0.14f, 1.00f));
+  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
   if (ImGui::Button("STOP", ImVec2(68.0f, 24.0f))) {
     nlohmann::json cmd = {
         {"cmd_id", NextCmdId()},
@@ -76,16 +78,18 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
     };
     store.SendCommand(cmd.dump());
   }
-  ImGui::PopStyleColor(2);
+  ImGui::PopStyleColor(3);
 
   // Strobe test is SIM-only so LIVE WS never sends unschematized JSON (extra="forbid")
   ImGui::SameLine();
   const bool is_sim = (snap.source == core::TelemetrySource::Sim);
   ImGui::BeginDisabled(!is_sim);
   if (local_strobe_test_) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.50f, 0.33f, 0.08f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.52f, 0.05f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
   } else {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.16f, 0.20f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.92f, 0.93f, 0.95f, 1.00f));
+    ImGui::PushStyleColor(ImGuiCol_Text, Palette::kTextPrimary);
   }
   if (ImGui::Button(local_strobe_test_ ? "SIM STROBE: ON" : "SIM STROBE: OFF", ImVec2(114.0f, 24.0f))) {
     local_strobe_test_ = !local_strobe_test_;
@@ -95,7 +99,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
     };
     store.SendCommand(sim_cmd.dump());
   }
-  ImGui::PopStyleColor();
+  ImGui::PopStyleColor(2);
   ImGui::EndDisabled();
 
   ImGui::TextColored(Palette::kTextSecondary, "ACK:");
@@ -146,9 +150,12 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   // 3. PID Gains Selector (servo_pid, steer_pid, speed_pid)
   auto pid_tab_btn = [&](const char* label, int idx) {
     const bool selected = (active_pid_tab_ == idx);
-    if (selected) ImGui::PushStyleColor(ImGuiCol_Button, Palette::kAccentPrimary);
+    if (selected) {
+      ImGui::PushStyleColor(ImGuiCol_Button, Palette::kAccentPrimary);
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
+    }
     if (ImGui::Button(label, ImVec2(76.0f, 20.0f))) active_pid_tab_ = idx;
-    if (selected) ImGui::PopStyleColor();
+    if (selected) ImGui::PopStyleColor(2);
   };
   pid_tab_btn("Servo PID", 0);
   ImGui::SameLine();

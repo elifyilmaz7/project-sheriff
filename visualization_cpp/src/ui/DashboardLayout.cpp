@@ -29,13 +29,13 @@ void DrawAppearanceMenuItem(const char* label, bool* visible, ImVec4 led_color) 
   ImDrawList* dl = ImGui::GetWindowDrawList();
 
   if (ImGui::IsItemHovered()) {
-    dl->AddRectFilled(rmin, rmax, IM_COL32(42, 50, 64, 190), 4.0f);
+    dl->AddRectFilled(rmin, rmax, IM_COL32(226, 232, 240, 220), 3.0f);
   }
 
   dl->AddCircleFilled(
       ImVec2(rmin.x + 10.0f, cy),
       3.5f,
-      ImGui::ColorConvertFloat4ToU32(*visible ? led_color : ImVec4(0.32f, 0.35f, 0.42f, 1.0f)));
+      ImGui::ColorConvertFloat4ToU32(*visible ? led_color : ImVec4(0.75f, 0.78f, 0.82f, 1.0f)));
 
   dl->AddText(
       ImVec2(rmin.x + 22.0f, cy - ImGui::GetFontSize() * 0.5f),
@@ -76,7 +76,7 @@ bool DrawSourceToggleSwitch(bool is_live_ws, float& anim_t, float dt) {
   const float cy = p0.y + total_h * 0.5f;
 
   const ImVec4 left_col = !is_live_ws ? Palette::kStatusOk : Palette::kTextSecondary;
-  const ImVec4 right_col = is_live_ws ? ImVec4(0.38f, 0.68f, 1.00f, 1.00f) : Palette::kTextSecondary;
+  const ImVec4 right_col = is_live_ws ? Palette::kAccentPrimary : Palette::kTextSecondary;
 
   dl->AddText(ImVec2(p0.x + 4.0f, cy - left_sz.y * 0.5f), ImGui::ColorConvertFloat4ToU32(left_col), left_lbl);
 
@@ -85,11 +85,10 @@ bool DrawSourceToggleSwitch(bool is_live_ws, float& anim_t, float dt) {
   const float pill_x1 = pill_x0 + kPillW;
   const float pill_y1 = pill_y0 + kPillH;
 
-  // Interpolate track color between emerald (SIM) and cobalt blue (LIVE WS)
   const ImVec4 track_col(
-      0.11f + (0.15f - 0.11f) * anim_t + (hovered ? 0.04f : 0.0f),
-      0.42f + (0.36f - 0.42f) * anim_t + (hovered ? 0.04f : 0.0f),
-      0.30f + (0.76f - 0.30f) * anim_t + (hovered ? 0.04f : 0.0f),
+      0.08f + (0.11f - 0.08f) * anim_t - (hovered ? 0.02f : 0.0f),
+      0.58f + (0.37f - 0.58f) * anim_t - (hovered ? 0.02f : 0.0f),
+      0.38f + (0.84f - 0.38f) * anim_t - (hovered ? 0.02f : 0.0f),
       1.00f);
 
   dl->AddRectFilled(ImVec2(pill_x0, pill_y0), ImVec2(pill_x1, pill_y1), ImGui::ColorConvertFloat4ToU32(track_col), kPillH * 0.5f);
@@ -101,51 +100,11 @@ bool DrawSourceToggleSwitch(bool is_live_ws, float& anim_t, float dt) {
 
   const float knob_r = 7.0f;
   const float knob_x = (pill_x0 + 10.0f) + anim_t * (kPillW - 20.0f);
-  dl->AddCircleFilled(ImVec2(knob_x, cy), knob_r, IM_COL32(242, 246, 252, 255));
+  dl->AddCircleFilled(ImVec2(knob_x, cy), knob_r, IM_COL32(255, 255, 255, 255));
+  dl->AddCircle(ImVec2(knob_x, cy), knob_r, IM_COL32(0, 0, 0, 35), 0, 1.0f);
 
   const float right_x0 = pill_x1 + kGap;
   dl->AddText(ImVec2(right_x0, cy - right_sz.y * 0.5f), ImGui::ColorConvertFloat4ToU32(right_col), right_lbl);
-
-  return clicked;
-}
-
-bool DrawWindowCaptionButton(const char* id, int icon_type, bool is_maximized, bool is_close) {
-  constexpr float kBtnW = 38.0f;
-  constexpr float kBtnH = 36.0f;
-  const ImVec2 p0 = ImGui::GetCursorScreenPos();
-  const bool clicked = ImGui::InvisibleButton(id, ImVec2(kBtnW, kBtnH));
-  const bool hovered = ImGui::IsItemHovered();
-  const bool held = ImGui::IsItemActive();
-
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  if (hovered || held) {
-    ImU32 bg = is_close
-                   ? (held ? IM_COL32(165, 32, 42, 255) : IM_COL32(204, 42, 54, 245))
-                   : (held ? IM_COL32(52, 60, 74, 255) : IM_COL32(40, 46, 58, 235));
-    dl->AddRectFilled(p0, ImVec2(p0.x + kBtnW, p0.y + kBtnH), bg);
-  }
-
-  const ImU32 fg = (is_close && hovered) ? IM_COL32(255, 255, 255, 255) : IM_COL32(205, 214, 228, 255);
-  const float cx = p0.x + kBtnW * 0.5f;
-  const float cy = p0.y + kBtnH * 0.5f;
-
-  if (icon_type == 0) {
-    // Minimize dash
-    dl->AddLine(ImVec2(cx - 5.5f, cy), ImVec2(cx + 5.5f, cy), fg, 1.3f);
-  } else if (icon_type == 1) {
-    // Maximize / Restore square(s)
-    if (!is_maximized) {
-      dl->AddRect(ImVec2(cx - 5.0f, cy - 5.0f), ImVec2(cx + 5.0f, cy + 5.0f), fg, 0.0f, 0, 1.2f);
-    } else {
-      dl->AddRect(ImVec2(cx - 3.0f, cy - 5.5f), ImVec2(cx + 5.5f, cy + 3.0f), fg, 0.0f, 0, 1.1f);
-      dl->AddRectFilled(ImVec2(cx - 5.5f, cy - 3.0f), ImVec2(cx + 3.0f, cy + 5.5f), IM_COL32(22, 26, 34, 255));
-      dl->AddRect(ImVec2(cx - 5.5f, cy - 3.0f), ImVec2(cx + 3.0f, cy + 5.5f), fg, 0.0f, 0, 1.1f);
-    }
-  } else {
-    // Close X
-    dl->AddLine(ImVec2(cx - 5.0f, cy - 5.0f), ImVec2(cx + 5.0f, cy + 5.0f), fg, 1.3f);
-    dl->AddLine(ImVec2(cx + 5.0f, cy - 5.0f), ImVec2(cx - 5.0f, cy + 5.0f), fg, 1.3f);
-  }
 
   return clicked;
 }
@@ -155,12 +114,13 @@ DashboardLayout::DashboardLayout(GLFWwindow* window, core::TelemetryStore& store
     : window_(window), store_(store), ws_client_(ws_client) {}
 
 void DashboardLayout::BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, LayoutPreset preset) {
+  constexpr ImGuiDockNodeFlags kLockedNodeFlags =
+      ImGuiDockNodeFlags_NoCloseButton | ImGuiDockNodeFlags_NoWindowMenuButton;
+
   ImGui::DockBuilderRemoveNode(dockspace_id);
-  ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
+  ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace | kLockedNodeFlags);
   ImGui::DockBuilderSetNodeSize(dockspace_id, dock_size);
 
-  // 3-Column Layout matching reference sketch:
-  // [ Left: Digital Twin (full height) | Middle: Plots (full height) | Right Top: Tuning / Right Bottom: Event Log ]
   ImGuiID dock_main = dockspace_id;
   const float left_ratio = (preset == LayoutPreset::PlotsFocus) ? 0.30f : 0.42f;
   ImGuiID dock_left = 0;
@@ -175,6 +135,12 @@ void DashboardLayout::BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, La
   ImGuiID dock_right_top = 0;
   ImGuiID dock_right_bottom = 0;
   ImGui::DockBuilderSplitNode(dock_right, ImGuiDir_Up, 0.56f, &dock_right_top, &dock_right_bottom);
+
+  for (ImGuiID id : {dock_left, dock_middle, dock_right_top, dock_right_bottom}) {
+    if (ImGuiDockNode* node = ImGui::DockBuilderGetNode(id)) {
+      node->LocalFlags |= kLockedNodeFlags;
+    }
+  }
 
   ImGui::DockBuilderDockWindow(kWinTwin, dock_left);
   ImGui::DockBuilderDockWindow(kWinCharts, dock_middle);
@@ -210,7 +176,6 @@ void DashboardLayout::Render() {
   ImGui::Begin("SheriffHostWorkspace", nullptr, kHostFlags);
   ImGui::PopStyleVar(3);
 
-  // Üst bar, DockSpace ve alt durum çubuğunu 0 px dikey boşlukla tam pencere boyuna oturt
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
 
   RenderTopTitleControlBar(snap);
@@ -233,7 +198,12 @@ void DashboardLayout::Render() {
     }
   }
 
-  ImGui::DockSpace(dockspace_id, dock_size, ImGuiDockNodeFlags_PassthruCentralNode);
+  ImGui::DockSpace(
+      dockspace_id,
+      dock_size,
+      ImGuiDockNodeFlags_PassthruCentralNode |
+          ImGuiDockNodeFlags_NoCloseButton |
+          ImGuiDockNodeFlags_NoWindowMenuButton);
 
   RenderBottomStatusBar(snap);
 
@@ -247,45 +217,25 @@ void DashboardLayout::Render() {
 }
 
 void DashboardLayout::RenderTopTitleControlBar(const core::TelemetrySnapshot& snap) {
-  constexpr float kTopBarH = 38.0f;
+  constexpr float kTopBarH = 34.0f;
   ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::kBarBg);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
   ImGui::BeginChild("TopTitleControlBar", ImVec2(0.0f, kTopBarH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   ImGui::PopStyleVar();
 
-  const float bar_w = ImGui::GetWindowWidth();
-  ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 bar_p0 = ImGui::GetWindowPos();
 
-  // Brand emblem + title
-  dl->AddRectFilled(
-      ImVec2(bar_p0.x + 10.0f, bar_p0.y + 11.0f),
-      ImVec2(bar_p0.x + 24.0f, bar_p0.y + 25.0f),
-      ImGui::ColorConvertFloat4ToU32(Palette::kAccentPrimary),
-      3.0f);
-  dl->AddRectFilled(
-      ImVec2(bar_p0.x + 17.0f, bar_p0.y + 11.0f),
-      ImVec2(bar_p0.x + 24.0f, bar_p0.y + 25.0f),
-      ImGui::ColorConvertFloat4ToU32(Palette::kStatusOk),
-      2.0f);
-
-  ImGui::SetCursorPos(ImVec2(32.0f, 10.0f));
-  ImGui::TextUnformatted("SHERIFF // GCS");
-
-  ImGui::SameLine(0.0f, 12.0f);
-  ImGui::SetCursorPosY(7.0f);
-
-  // Appearance Menu Button (Houses 3D View, Plots, Control, Events, Balanced, Plots Focus)
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.145f, 0.168f, 0.210f, 1.00f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.195f, 0.225f, 0.280f, 1.00f));
+  ImGui::SetCursorPos(ImVec2(10.0f, 5.0f));
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.922f, 0.933f, 0.949f, 1.00f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.875f, 0.890f, 0.918f, 1.00f));
   if (ImGui::Button("Appearance  v", ImVec2(106.0f, 24.0f))) {
     ImGui::OpenPopup("AppearanceMenuPopup");
   }
   ImGui::PopStyleColor(2);
 
-  ImGui::SetNextWindowPos(ImVec2(bar_p0.x + 136.0f, bar_p0.y + kTopBarH));
+  ImGui::SetNextWindowPos(ImVec2(bar_p0.x + 10.0f, bar_p0.y + kTopBarH));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
-  ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.085f, 0.098f, 0.122f, 0.98f));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(1.000f, 1.000f, 1.000f, 0.99f));
   if (ImGui::BeginPopup("AppearanceMenuPopup")) {
     ImGui::TextColored(Palette::kTextSecondary, "PANELS");
     ImGui::Spacing();
@@ -316,12 +266,11 @@ void DashboardLayout::RenderTopTitleControlBar(const core::TelemetrySnapshot& sn
   ImGui::PopStyleVar();
 
   ImGui::SameLine(0.0f, 10.0f);
-  ImGui::SetCursorPosY(10.0f);
+  ImGui::SetCursorPosY(8.0f);
   ImGui::TextColored(Palette::kTextSecondary, "|");
 
-  // SIM 30Hz <-> LIVE WS Toggle Switch
   ImGui::SameLine(0.0f, 10.0f);
-  ImGui::SetCursorPosY(7.0f);
+  ImGui::SetCursorPosY(5.0f);
   const bool is_live_ws = (snap.source == core::TelemetrySource::WebSocket);
   if (DrawSourceToggleSwitch(is_live_ws, source_switch_anim_, ImGui::GetIO().DeltaTime)) {
     if (!is_live_ws) {
@@ -335,119 +284,38 @@ void DashboardLayout::RenderTopTitleControlBar(const core::TelemetrySnapshot& sn
 
   if (is_live_ws) {
     ImGui::SameLine(0.0f, 8.0f);
-    ImGui::SetCursorPosY(7.0f);
+    ImGui::SetCursorPosY(5.0f);
     ImGui::SetNextItemWidth(156.0f);
     ImGui::InputTextWithHint("##ws_url", "ws://localhost:8000/ws/ui", ws_url_, sizeof(ws_url_));
     ImGui::SameLine(0.0f, 4.0f);
-    ImGui::SetCursorPosY(7.0f);
+    ImGui::SetCursorPosY(5.0f);
     ImGui::SetNextItemWidth(72.0f);
     ImGui::InputTextWithHint("##ws_key", "Key", ws_key_, sizeof(ws_key_), ImGuiInputTextFlags_Password);
     ImGui::SameLine(0.0f, 4.0f);
-    ImGui::SetCursorPosY(7.0f);
+    ImGui::SetCursorPosY(5.0f);
     if (ImGui::Button("Connect", ImVec2(64.0f, 24.0f))) {
       ws_client_.Connect(ws_url_, ws_key_);
     }
   }
 
   ImGui::SameLine(0.0f, 10.0f);
-  ImGui::SetCursorPosY(7.0f);
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.15f, 0.08f, 1.00f));
+  ImGui::SetCursorPosY(5.0f);
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.992f, 0.941f, 0.835f, 1.00f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.984f, 0.906f, 0.745f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_Text, Palette::kStatusWarn);
   if (ImGui::Button(snap.drop_remaining_s > 0.0f ? "DROPPING..." : "TEST LINK DROP", ImVec2(112.0f, 24.0f))) {
     store_.TriggerLinkDrop(10.0f);
   }
-  ImGui::PopStyleColor(2);
+  ImGui::PopStyleColor(3);
 
   ImGui::SameLine(0.0f, 10.0f);
-  ImGui::SetCursorPosY(10.0f);
+  ImGui::SetCursorPosY(8.0f);
   if (snap.status == core::LinkStatus::Connected) {
     ImGui::TextColored(Palette::kStatusOk, "CONNECTED");
   } else if (snap.status == core::LinkStatus::LinkLost) {
     ImGui::TextColored(Palette::kStatusDanger, "LINK_LOST");
   } else {
     ImGui::TextColored(Palette::kStatusWarn, "DISCONNECTED");
-  }
-
-  // Right-aligned native caption controls: Minimize, Maximize/Restore, Close
-  const bool is_maximized = window_ && (glfwGetWindowAttrib(window_, GLFW_MAXIMIZED) == GLFW_TRUE);
-  constexpr float kCaptionTotalW = 38.0f * 3.0f;
-  if (bar_w > kCaptionTotalW + 120.0f) {
-    ImGui::SameLine(bar_w - kCaptionTotalW);
-    ImGui::SetCursorPosY(1.0f);
-    if (DrawWindowCaptionButton("##WinMin", 0, is_maximized, false) && window_) {
-      glfwIconifyWindow(window_);
-    }
-    ImGui::SameLine(0.0f, 0.0f);
-    ImGui::SetCursorPosY(1.0f);
-    if (DrawWindowCaptionButton("##WinMax", 1, is_maximized, false) && window_) {
-      if (is_maximized) {
-        glfwRestoreWindow(window_);
-      } else {
-        glfwMaximizeWindow(window_);
-      }
-    }
-    ImGui::SameLine(0.0f, 0.0f);
-    ImGui::SetCursorPosY(1.0f);
-    if (DrawWindowCaptionButton("##WinClose", 2, is_maximized, true) && window_) {
-      glfwSetWindowShouldClose(window_, GLFW_TRUE);
-    }
-  }
-
-  // Title bar drag & double-click maximize/restore on empty bar region
-  if (window_) {
-    const bool bar_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-    const bool empty_area_hovered = bar_hovered && !ImGui::IsAnyItemHovered();
-
-    int win_x = 0, win_y = 0;
-    double cur_x = 0.0, cur_y = 0.0;
-    glfwGetWindowPos(window_, &win_x, &win_y);
-    glfwGetCursorPos(window_, &cur_x, &cur_y);
-    const double screen_x = static_cast<double>(win_x) + cur_x;
-    const double screen_y = static_cast<double>(win_y) + cur_y;
-
-    if (empty_area_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-      if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-        dragging_window_ = false;
-        if (glfwGetWindowAttrib(window_, GLFW_MAXIMIZED) == GLFW_TRUE) {
-          glfwRestoreWindow(window_);
-        } else {
-          glfwMaximizeWindow(window_);
-        }
-      } else {
-        dragging_window_ = true;
-        drag_start_screen_x_ = screen_x;
-        drag_start_screen_y_ = screen_y;
-        drag_start_win_x_ = win_x;
-        drag_start_win_y_ = win_y;
-      }
-    }
-
-    if (dragging_window_) {
-      if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        const double dx = screen_x - drag_start_screen_x_;
-        const double dy = screen_y - drag_start_screen_y_;
-        if (glfwGetWindowAttrib(window_, GLFW_MAXIMIZED) == GLFW_TRUE &&
-            (std::abs(dx) > 4.0 || std::abs(dy) > 4.0)) {
-          glfwRestoreWindow(window_);
-          int restored_w = 1480, restored_h = 880;
-          glfwGetWindowSize(window_, &restored_w, &restored_h);
-          const int new_x = static_cast<int>(screen_x) - restored_w / 2;
-          const int new_y = std::max(0, static_cast<int>(screen_y) - 16);
-          glfwSetWindowPos(window_, new_x, new_y);
-          drag_start_win_x_ = new_x;
-          drag_start_win_y_ = new_y;
-          drag_start_screen_x_ = screen_x;
-          drag_start_screen_y_ = screen_y;
-        } else if (glfwGetWindowAttrib(window_, GLFW_MAXIMIZED) != GLFW_TRUE) {
-          glfwSetWindowPos(
-              window_,
-              drag_start_win_x_ + static_cast<int>(dx),
-              drag_start_win_y_ + static_cast<int>(dy));
-        }
-      } else {
-        dragging_window_ = false;
-      }
-    }
   }
 
   ImGui::EndChild();
@@ -511,30 +379,38 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
 }
 
 void DashboardLayout::RenderTwinPanel(const core::TelemetrySnapshot& snap, float dt) {
-  ImGui::Begin(kWinTwin, &visible_twin_);
-  DrawPanelHeaderBanner(PanelRole::Spatial, "Ego-Centric 3D Sensor View", "");
+  ImGuiWindowClass cls;
+  cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoCloseButton | ImGuiDockNodeFlags_NoWindowMenuButton;
+  ImGui::SetNextWindowClass(&cls);
+  ImGui::Begin(kWinTwin, nullptr);
   twin_renderer_.SetCaptureRangeM(ControlConsolePanel::ActiveCaptureDistM());
   twin_renderer_.RenderPanel(snap, dt);
   ImGui::End();
 }
 
 void DashboardLayout::RenderChartsPanel() {
-  ImGui::Begin(kWinCharts, &visible_charts_);
-  DrawPanelHeaderBanner(PanelRole::Telemetry, "Telemetry Signals (10 s Window)", "");
+  ImGuiWindowClass cls;
+  cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoCloseButton | ImGuiDockNodeFlags_NoWindowMenuButton;
+  ImGui::SetNextWindowClass(&cls);
+  ImGui::Begin(kWinCharts, nullptr);
   charts_panel_.Render(store_);
   ImGui::End();
 }
 
 void DashboardLayout::RenderConsolePanel(const core::TelemetrySnapshot& snap) {
-  ImGui::Begin(kWinConsole, &visible_console_);
-  DrawPanelHeaderBanner(PanelRole::Control, "Control & PID Tuning", "");
+  ImGuiWindowClass cls;
+  cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoCloseButton | ImGuiDockNodeFlags_NoWindowMenuButton;
+  ImGui::SetNextWindowClass(&cls);
+  ImGui::Begin(kWinConsole, nullptr);
   console_panel_.Render(store_, snap);
   ImGui::End();
 }
 
 void DashboardLayout::RenderTimelinePanel() {
-  ImGui::Begin(kWinTimeline, &visible_timeline_);
-  DrawPanelHeaderBanner(PanelRole::Events, "Mission FSM & Event Log", "");
+  ImGuiWindowClass cls;
+  cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoCloseButton | ImGuiDockNodeFlags_NoWindowMenuButton;
+  ImGui::SetNextWindowClass(&cls);
+  ImGui::Begin(kWinTimeline, nullptr);
   timeline_panel_.Render(store_);
   ImGui::End();
 }

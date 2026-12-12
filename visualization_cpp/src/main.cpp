@@ -19,63 +19,9 @@
 #include <windows.h>
 
 namespace {
-WNDPROC s_prev_wndproc = nullptr;
-
-LRESULT CALLBACK CustomFramelessWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-  switch (msg) {
-    case WM_GETMINMAXINFO: {
-      // Ensure maximizing respects the Windows taskbar work area
-      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-      if (monitor) {
-        MONITORINFO mi{};
-        mi.cbSize = sizeof(mi);
-        if (GetMonitorInfoW(monitor, &mi)) {
-          auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
-          mmi->ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
-          mmi->ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
-          mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
-          mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
-          return 0;
-        }
-      }
-      break;
-    }
-    case WM_NCHITTEST: {
-      // Allow native edge/corner resizing on the frameless window
-      if (!IsZoomed(hwnd)) {
-        RECT rc{};
-        GetWindowRect(hwnd, &rc);
-        const int x = static_cast<int>(static_cast<short>(LOWORD(lparam)));
-        const int y = static_cast<int>(static_cast<short>(HIWORD(lparam)));
-        constexpr int kBorder = 6;
-        const bool left   = (x >= rc.left && x < rc.left + kBorder);
-        const bool right  = (x <= rc.right && x > rc.right - kBorder);
-        const bool top    = (y >= rc.top && y < rc.top + kBorder);
-        const bool bottom = (y <= rc.bottom && y > rc.bottom - kBorder);
-
-        if (top && left) return HTTOPLEFT;
-        if (top && right) return HTTOPRIGHT;
-        if (bottom && left) return HTBOTTOMLEFT;
-        if (bottom && right) return HTBOTTOMRIGHT;
-        if (left) return HTLEFT;
-        if (right) return HTRIGHT;
-        if (top) return HTTOP;
-        if (bottom) return HTBOTTOM;
-      }
-      break;
-    }
-    default:
-      break;
-  }
-  return CallWindowProcW(s_prev_wndproc, hwnd, msg, wparam, lparam);
-}
-
-void ApplyWindowsFramelessStyle(GLFWwindow* window) {
+void ApplyWindowsDarkTitleBar(GLFWwindow* window) {
   HWND hwnd = glfwGetWin32Window(window);
   if (!hwnd) return;
-
-  s_prev_wndproc = reinterpret_cast<WNDPROC>(
-      SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CustomFramelessWndProc)));
 
   HMODULE dwm = LoadLibraryA("dwmapi.dll");
   if (!dwm) return;
@@ -83,12 +29,8 @@ void ApplyWindowsFramelessStyle(GLFWwindow* window) {
   auto fn = reinterpret_cast<DwmSetWindowAttributeFn>(
       GetProcAddress(dwm, "DwmSetWindowAttribute"));
   if (fn) {
-    const BOOL dark_mode = TRUE;
+    const BOOL dark_mode = FALSE;
     fn(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark_mode, sizeof(dark_mode));
-    const DWORD corner_pref = 2 /* DWMWCP_ROUND */;
-    fn(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner_pref, sizeof(corner_pref));
-    const COLORREF border_color = RGB(52, 58, 68);
-    fn(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border_color, sizeof(border_color));
   }
   FreeLibrary(dwm);
 }
@@ -108,12 +50,11 @@ int main() {
   glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
   glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
   glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-  glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
 #ifdef __APPLE__
   glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-  GLFWwindow* window = glfwCreateWindow(1480, 880, "SHERIFF // GCS (C++)", nullptr, nullptr);
+  GLFWwindow* window = glfwCreateWindow(1480, 880, "Project Sheriff Control Interface", nullptr, nullptr);
   if (!window) {
     glfwTerminate();
     return 1;
@@ -123,7 +64,7 @@ int main() {
   glfwSwapInterval(1);
 
 #ifdef _WIN32
-  ApplyWindowsFramelessStyle(window);
+  ApplyWindowsDarkTitleBar(window);
 #endif
 
   IMGUI_CHECKVERSION();
@@ -131,7 +72,19 @@ int main() {
   ImPlot::CreateContext();
 
   ImGuiIO& io = ImGui::GetIO();
-  io.IniFilename = nullptr;  // Prevent creating imgui.ini on every run
+#ifdef _WIN32
+  if (FILE* f = fopen("C:/Windows/Fonts/segoeui.ttf", "rb")) {
+    fclose(f);
+    io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 16.0f);
+  }
+#else
+  if (FILE* f = fopen("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "rb")) {
+    fclose(f);
+    io.Fonts->AddFontFromFileTTF("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 15.5f);
+  }
+#endif
+
+  io.IniFilename = nullptr;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
   io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;

@@ -144,5 +144,6 @@ endif()
 
 add_executable(test_scenarios src/test_scenarios.cpp)
 target_compile_features(test_scenarios PRIVATE cxx_std_20)
-target_include_directories(test_scenarios PRIVATE ${stb_SOURCE_DIR})
+get_target_property(GCS_INCLUDES sheriff_gcs INCLUDE_DIRECTORIES)
+target_include_directories(test_scenarios PRIVATE ${GCS_INCLUDES})
 target_link_libraries(test_scenarios PRIVATE ixwebsocket)

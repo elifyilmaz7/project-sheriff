@@ -66,9 +66,9 @@ void EventTimelinePanel::Render(core::TelemetryStore& store) {
       ImGuiTableFlags_SizingStretchProp;
 
   if (ImGui::BeginTable("FsmEventTable", 3, kTableFlags, ImVec2(0.0f, 0.0f))) {
-    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 56.0f);
+    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, 68.0f);
     ImGui::TableSetupColumn("Transition", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 86.0f);
+    ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 102.0f);
     ImGui::TableHeadersRow();
 
     for (const auto& ev : events) {

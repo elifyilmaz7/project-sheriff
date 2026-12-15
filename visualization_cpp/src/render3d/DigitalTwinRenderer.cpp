@@ -17,6 +17,11 @@ namespace {
 constexpr float kPi = 3.14159265359f;
 constexpr int kTofMaxMm = 2000;
 
+constexpr float kDefaultCamYaw      = 0.0f;
+constexpr float kDefaultCamPitch    = 0.52f;
+constexpr float kDefaultCamDistance = 1.5f;
+constexpr glm::vec3 kDefaultCamTarget{0.0f, 0.12f, 0.0f};
+
 const char* kLitVertSrc = R"(
 #version 330 core
 layout (location = 0) in vec3 aPos;
@@ -458,7 +463,7 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
 
   ImGui::TextColored(ui::Palette::kTextSecondary, "EGO FRAME (0,0)  |  MODELS: HW-CAD");
 
-  const float controls_w = 276.0f;
+  const float controls_w = 196.0f;
   const float right_x = ImGui::GetWindowWidth() - controls_w - 10.0f;
   if (right_x > ImGui::GetCursorPosX() + 10.0f) {
     ImGui::SameLine(right_x);
@@ -470,7 +475,7 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
     ImGui::PushStyleColor(ImGuiCol_Button, ui::Palette::kStatusOk);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
   }
-  if (ImGui::Button("CAM PiP", ImVec2(72.0f, 0.0f))) {
+  if (ImGui::Button("CAM PiP", ImVec2(86.0f, 0.0f))) {
     show_cam_pip_ = !show_cam_pip_;
     if (show_cam_pip_ && snap.source == core::TelemetrySource::WebSocket && !cam_client_.IsActive()) {
       cam_client_.Connect(cam_ws_url_);
@@ -481,21 +486,9 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
   if (show_cam_pip_) ImGui::PopStyleColor(2);
   ImGui::SameLine();
 
-  auto preset_btn = [&](const char* label, CameraPreset target) {
-    const bool active = (preset_ == target);
-    if (active) {
-      ImGui::PushStyleColor(ImGuiCol_Button, ui::Palette::kAccentPrimary);
-      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
-    }
-    if (ImGui::Button(label, ImVec2(56.0f, 0.0f))) preset_ = target;
-    if (active) ImGui::PopStyleColor(2);
-  };
-
-  preset_btn("CHASE", CameraPreset::Chase);
-  ImGui::SameLine();
-  preset_btn("TOP", CameraPreset::Top);
-  ImGui::SameLine();
-  preset_btn("FREE", CameraPreset::Free);
+  if (ImGui::Button("RECENTER", ImVec2(98.0f, 0.0f))) {
+    preset_ = CameraPreset::Chase;
+  }
 
   ImVec2 avail = ImGui::GetContentRegionAvail();
   const int w = std::max(64, static_cast<int>(avail.x));
@@ -519,15 +512,16 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
   if (ImGui::IsItemHovered()) {
     const ImGuiIO& io = ImGui::GetIO();
     if (std::abs(io.MouseWheel) > 1e-4f) {
+      preset_ = CameraPreset::Free;
       cam_distance_ = std::clamp(cam_distance_ * (1.0f - io.MouseWheel * 0.12f), 0.35f, 9.0f);
     }
     if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-      if (preset_ != CameraPreset::Free) preset_ = CameraPreset::Free;
+      preset_ = CameraPreset::Free;
       cam_yaw_ -= io.MouseDelta.x * 0.0075f;
       cam_pitch_ = std::clamp(cam_pitch_ + io.MouseDelta.y * 0.0065f, 0.06f, 1.50f);
     }
     if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) || ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
-      if (preset_ != CameraPreset::Free) preset_ = CameraPreset::Free;
+      preset_ = CameraPreset::Free;
       const glm::vec3 right(std::cos(cam_yaw_), 0.0f, -std::sin(cam_yaw_));
       const glm::vec3 fwd(-std::sin(cam_yaw_), 0.0f, -std::cos(cam_yaw_));
       const float pan_scale = cam_distance_ * 0.0016f;
@@ -619,23 +613,23 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
   }
 
   const ImVec2 tl_min(canvas_min.x + 10.0f, canvas_min.y + 10.0f);
-  const ImVec2 tl_max(tl_min.x + 266.0f, tl_min.y + 84.0f);
+  const ImVec2 tl_max(tl_min.x + 312.0f, tl_min.y + 98.0f);
   dl->AddRectFilled(tl_min, tl_max, hud_bg, 3.0f);
   dl->AddRect(tl_min, tl_max, hud_border, 3.0f);
   dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 7.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextSecondary), "TRACK:");
-  dl->AddText(ImVec2(tl_min.x + 56.0f, tl_min.y + 7.0f), ImGui::ColorConvertFloat4ToU32(lock_col), lock_str.c_str());
-  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 24.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), range_line);
-  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 41.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), pan_line);
-  dl->AddLine(ImVec2(tl_min.x + 8.0f, tl_min.y + 60.0f), ImVec2(tl_max.x - 8.0f, tl_min.y + 60.0f), hud_border);
-  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 65.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextSecondary), "STOP PROOF:");
+  dl->AddText(ImVec2(tl_min.x + 68.0f, tl_min.y + 7.0f), ImGui::ColorConvertFloat4ToU32(lock_col), lock_str.c_str());
+  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 27.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), range_line);
+  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 47.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), pan_line);
+  dl->AddLine(ImVec2(tl_min.x + 8.0f, tl_min.y + 70.0f), ImVec2(tl_max.x - 8.0f, tl_min.y + 70.0f), hud_border);
+  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 75.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextSecondary), "STOP PROOF:");
   dl->AddText(
-      ImVec2(tl_min.x + 88.0f, tl_min.y + 65.0f),
+      ImVec2(tl_min.x + 106.0f, tl_min.y + 75.0f),
       ImGui::ColorConvertFloat4ToU32(stop_verified ? ui::Palette::kStatusOk : ui::Palette::kTextSecondary),
       stop_verified ? "VERIFIED (u=0, dd/dt=0)" : "NOT STOPPED");
 
-  const float bl_w = std::min(fw - 20.0f, 465.0f);
-  const ImVec2 bl_min(canvas_min.x + 10.0f, canvas_min.y + fh - 34.0f);
-  const ImVec2 bl_max(bl_min.x + bl_w, bl_min.y + 24.0f);
+  const float bl_w = std::min(fw - 20.0f, 540.0f);
+  const ImVec2 bl_min(canvas_min.x + 10.0f, canvas_min.y + fh - 38.0f);
+  const ImVec2 bl_max(bl_min.x + bl_w, bl_min.y + 28.0f);
   dl->AddRectFilled(bl_min, bl_max, hud_bg, 3.0f);
   dl->AddRect(bl_min, bl_max, hud_border, 3.0f);
   dl->AddText(ImVec2(bl_min.x + 9.0f, bl_min.y + 5.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), tof_line);
@@ -690,12 +684,12 @@ void DigitalTwinRenderer::UpdateAndDrawCameraPip(
   const float pip_w = std::max(160.0f, max_pip_w);
   const float img_h = pip_w * (9.0f / 16.0f);
   const bool is_live_ws = (snap.source == core::TelemetrySource::WebSocket);
-  const float header_h = 22.0f;
-  const float footer_h = is_live_ws ? 26.0f : 0.0f;
+  const float header_h = 24.0f;
+  const float footer_h = is_live_ws ? 28.0f : 0.0f;
   const float pip_h = header_h + img_h + footer_h;
 
   // Keep above bottom-left ToF bar on narrow viewports
-  const float bottom_margin = (fw < 760.0f) ? 42.0f : 10.0f;
+  const float bottom_margin = (fw < 840.0f) ? 46.0f : 10.0f;
   const ImVec2 pip_pos(canvas_min.x + fw - pip_w - 10.0f, canvas_min.y + fh - pip_h - bottom_margin);
 
   ImGui::SetCursorScreenPos(pip_pos);
@@ -708,7 +702,7 @@ void DigitalTwinRenderer::UpdateAndDrawCameraPip(
   std::snprintf(cam_hdr, sizeof(cam_hdr), "VISION [%s %.0ffps]", view.status_text.c_str(), view.fps);
   ImGui::TextColored(view.connected ? ui::Palette::kStatusOk : ui::Palette::kTextSecondary, "%s", cam_hdr);
 
-  const float zoom_btn_w = 32.0f;
+  const float zoom_btn_w = 34.0f;
   const float zoom_x = pip_w - zoom_btn_w - 6.0f;
   if (zoom_x > ImGui::GetCursorPosX() + 6.0f) {
     ImGui::SameLine(zoom_x);
@@ -737,7 +731,7 @@ void DigitalTwinRenderer::UpdateAndDrawCameraPip(
   }
 
   if (is_live_ws) {
-    const float btn_w = 46.0f;
+    const float btn_w = 48.0f;
     ImGui::SetNextItemWidth(std::max(80.0f, inner_w - btn_w - 4.0f));
     ImGui::InputTextWithHint("##cam_url", "ws://localhost:8000/ws/camera", cam_ws_url_, sizeof(cam_ws_url_));
     ImGui::SameLine();
@@ -752,16 +746,24 @@ void DigitalTwinRenderer::UpdateAndDrawCameraPip(
 }
 
 void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float dt, int width, int height) {
-  if (preset_ == CameraPreset::Chase) {
-    cam_yaw_ += (0.28f - cam_yaw_) * 0.12f;
-    cam_pitch_ += (0.52f - cam_pitch_) * 0.12f;
-    cam_distance_ += (1.95f - cam_distance_) * 0.12f;
-    cam_target_ += (glm::vec3(0.0f, 0.12f, -0.65f) - cam_target_) * 0.12f;
-  } else if (preset_ == CameraPreset::Top) {
-    cam_yaw_ += (0.0f - cam_yaw_) * 0.12f;
-    cam_pitch_ += (1.48f - cam_pitch_) * 0.12f;
-    cam_distance_ += (2.85f - cam_distance_) * 0.12f;
-    cam_target_ += (glm::vec3(0.0f, 0.05f, -0.75f) - cam_target_) * 0.12f;
+  if (preset_ != CameraPreset::Free) {
+    cam_yaw_ += (kDefaultCamYaw - cam_yaw_) * 0.14f;
+    cam_pitch_ += (kDefaultCamPitch - cam_pitch_) * 0.14f;
+    cam_distance_ += (kDefaultCamDistance - cam_distance_) * 0.14f;
+    cam_target_ += (kDefaultCamTarget - cam_target_) * 0.14f;
+
+    const bool settled =
+        std::abs(cam_yaw_ - kDefaultCamYaw) < 1e-3f &&
+        std::abs(cam_pitch_ - kDefaultCamPitch) < 1e-3f &&
+        std::abs(cam_distance_ - kDefaultCamDistance) < 1e-3f &&
+        glm::length(cam_target_ - kDefaultCamTarget) < 1e-3f;
+    if (settled) {
+      cam_yaw_ = kDefaultCamYaw;
+      cam_pitch_ = kDefaultCamPitch;
+      cam_distance_ = kDefaultCamDistance;
+      cam_target_ = kDefaultCamTarget;
+      preset_ = CameraPreset::Free;
+    }
   }
 
   const glm::vec3 cam_pos = cam_target_ + glm::vec3(

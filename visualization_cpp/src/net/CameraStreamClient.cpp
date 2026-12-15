@@ -229,22 +229,26 @@ void CameraStreamClient::RenderSimPreview(const core::TelemetrySnapshot& snap, d
   fps_ = 30.0;
   dirty_ = true;
 
-  // Dark perspective floor & horizon background
+  // Light studio sky & perspective floor background
   const int horizon_y = 66;
   for (int y = 0; y < kH; ++y) {
     for (int x = 0; x < kW; ++x) {
-      std::uint8_t r = 16, g = 20, b = 27;
-      if (y > horizon_y) {
+      std::uint8_t r = 242, g = 245, b = 250;
+      if (y == horizon_y) {
+        r = 176;
+        g = 186;
+        b = 202;
+      } else if (y > horizon_y) {
         const float depth = static_cast<float>(y - horizon_y) / static_cast<float>(kH - horizon_y);
-        r = static_cast<std::uint8_t>(22 + depth * 16);
-        g = static_cast<std::uint8_t>(26 + depth * 18);
-        b = static_cast<std::uint8_t>(33 + depth * 22);
+        r = static_cast<std::uint8_t>(232 - depth * 18);
+        g = static_cast<std::uint8_t>(236 - depth * 17);
+        b = static_cast<std::uint8_t>(243 - depth * 15);
 
         const int grid_step = std::max(12, static_cast<int>(14 + depth * 36));
         if (((x - kW / 2) % grid_step == 0) || ((y - horizon_y) % std::max(8, grid_step / 2) == 0)) {
-          r = static_cast<std::uint8_t>(r + 14);
-          g = static_cast<std::uint8_t>(g + 16);
-          b = static_cast<std::uint8_t>(b + 20);
+          r = static_cast<std::uint8_t>(r - 24);
+          g = static_cast<std::uint8_t>(g - 22);
+          b = static_cast<std::uint8_t>(b - 18);
         }
       }
       PutPixel(rgba_buffer_, kW, kH, x, y, r, g, b);
@@ -252,8 +256,8 @@ void CameraStreamClient::RenderSimPreview(const core::TelemetrySnapshot& snap, d
   }
 
   // Center optical reticle
-  for (int x = kW / 2 - 14; x <= kW / 2 + 14; ++x) PutPixel(rgba_buffer_, kW, kH, x, kH / 2, 75, 95, 120);
-  for (int y = kH / 2 - 14; y <= kH / 2 + 14; ++y) PutPixel(rgba_buffer_, kW, kH, kW / 2, y, 75, 95, 120);
+  for (int x = kW / 2 - 14; x <= kW / 2 + 14; ++x) PutPixel(rgba_buffer_, kW, kH, x, kH / 2, 105, 118, 138);
+  for (int y = kH / 2 - 14; y <= kH / 2 + 14; ++y) PutPixel(rgba_buffer_, kW, kH, kW / 2, y, 105, 118, 138);
 
   // Draw simulated OUTLAW silhouette + YOLO/KALMAN bounding box if target is visible
   if (snap.latest && snap.latest->target_dist_m.has_value()) {
@@ -272,20 +276,20 @@ void CameraStreamClient::RenderSimPreview(const core::TelemetrySnapshot& snap, d
     // Orange OUTLAW chassis inside bbox
     for (int y = y0 + 5; y <= y1 - 5; ++y) {
       for (int x = x0 + 6; x <= x1 - 6; ++x) {
-        PutPixel(rgba_buffer_, kW, kH, x, y, 215, 105, 32);
+        PutPixel(rgba_buffer_, kW, kH, x, y, 224, 102, 24);
       }
     }
 
     const bool is_kalman = (snap.latest->lock_state == "KALMAN");
-    const std::uint8_t br = is_kalman ? 235 : 46;
-    const std::uint8_t bg = is_kalman ? 175 : 210;
-    const std::uint8_t bb = is_kalman ? 48  : 136;
+    const std::uint8_t br = is_kalman ? 204 : 14;
+    const std::uint8_t bg = is_kalman ? 122 : 145;
+    const std::uint8_t bb = is_kalman ? 6   : 90;
     DrawRectOutline(rgba_buffer_, kW, kH, x0, y0, x1, y1, 2, br, bg, bb);
   } else {
     // Scanning sweep bar during PATROL / LOST
     const int scan_x = static_cast<int>((0.5 + 0.45 * std::sin(sim_time_s * 2.2)) * kW);
     for (int y = 14; y < kH - 14; ++y) {
-      PutPixel(rgba_buffer_, kW, kH, scan_x, y, 70, 140, 220);
+      PutPixel(rgba_buffer_, kW, kH, scan_x, y, 29, 95, 214);
     }
   }
 }

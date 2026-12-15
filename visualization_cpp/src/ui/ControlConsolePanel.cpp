@@ -35,28 +35,12 @@ void ControlConsolePanel::SendParametersCommand(core::TelemetryStore& store) {
   store.SendCommand(payload.dump());
 }
 
-void ControlConsolePanel::SendGimbalCommand(core::TelemetryStore& store) {
-  // Exact match with server/schemas.py -> ServoOverride (extra="forbid")
-  nlohmann::json payload = {
-      {"cmd_id", NextCmdId()},
-      {"type", "SERVO_OVERRIDE"},
-      {"servo_override_en", manual_pan_override_},
-  };
-  if (manual_pan_override_) {
-    payload["servo_override_deg"] = manual_pan_deg_;
-  } else {
-    payload["servo_override_deg"] = nullptr;
-  }
-  store.SendCommand(payload.dump());
-}
-
 void ControlConsolePanel::Render(core::TelemetryStore& store, const core::TelemetrySnapshot& snap) {
   // 1. Mission Action Buttons (schemas.py -> Command: action = "START_MISSION" | "STOP")
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.54f, 0.34f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.05f, 0.46f, 0.29f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
-  if (ImGui::Button("START", ImVec2(78.0f, 24.0f))) {
-    manual_pan_override_ = false;
+  if (ImGui::Button("START", ImVec2(86.0f, 28.0f))) {
     nlohmann::json cmd = {
         {"cmd_id", NextCmdId()},
         {"type", "COMMAND"},
@@ -70,7 +54,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.80f, 0.18f, 0.18f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.14f, 0.14f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
-  if (ImGui::Button("STOP", ImVec2(68.0f, 24.0f))) {
+  if (ImGui::Button("STOP", ImVec2(76.0f, 28.0f))) {
     nlohmann::json cmd = {
         {"cmd_id", NextCmdId()},
         {"type", "COMMAND"},
@@ -91,7 +75,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.92f, 0.93f, 0.95f, 1.00f));
     ImGui::PushStyleColor(ImGuiCol_Text, Palette::kTextPrimary);
   }
-  if (ImGui::Button(local_strobe_test_ ? "SIM STROBE: ON" : "SIM STROBE: OFF", ImVec2(114.0f, 24.0f))) {
+  if (ImGui::Button(local_strobe_test_ ? "SIM STROBE: ON" : "SIM STROBE: OFF", ImVec2(138.0f, 28.0f))) {
     local_strobe_test_ = !local_strobe_test_;
     nlohmann::json sim_cmd = {
         {"type", "SIM_STROBE"},
@@ -112,32 +96,24 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
 
   ImGui::Separator();
 
-  // 2. TuneParams Fields
-  if (ImGui::BeginTable("ParamGrid", 2, ImGuiTableFlags_SizingStretchSame)) {
+  // 2. TuneParams Fields (Max Speed removed from UI)
+  if (ImGui::BeginTable("ParamGrid", 3, ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
-    ImGui::TextColored(Palette::kTextSecondary, "Max Speed vmax (m/s)");
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputFloat("##vmax", &vmax_, 0.0f, 0.0f, "%.2f")) {
-      vmax_ = std::clamp(vmax_, 0.05f, 1.50f);
-    }
-
-    ImGui::TableSetColumnIndex(1);
-    ImGui::TextColored(Palette::kTextSecondary, "Target Width w_ref (px)");
+    ImGui::TextColored(Palette::kTextSecondary, "Target Width (px)");
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::InputInt("##wref", &w_ref_px_, 0, 0)) {
       w_ref_px_ = std::clamp(w_ref_px_, 20, 640);
     }
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
+    ImGui::TableSetColumnIndex(1);
     ImGui::TextColored(Palette::kTextSecondary, "Capture Dist (m)");
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::InputFloat("##cap_dist", &capture_dist_m_, 0.0f, 0.0f, "%.2f")) {
       capture_dist_m_ = std::clamp(capture_dist_m_, 0.20f, 3.00f);
     }
 
-    ImGui::TableSetColumnIndex(1);
+    ImGui::TableSetColumnIndex(2);
     ImGui::TextColored(Palette::kTextSecondary, "Hold Time (s)");
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::InputInt("##cap_time", &capture_time_s_, 0, 0)) {
@@ -147,6 +123,8 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
     ImGui::EndTable();
   }
 
+  ImGui::Spacing();
+
   // 3. PID Gains Selector (servo_pid, steer_pid, speed_pid)
   auto pid_tab_btn = [&](const char* label, int idx) {
     const bool selected = (active_pid_tab_ == idx);
@@ -154,7 +132,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
       ImGui::PushStyleColor(ImGuiCol_Button, Palette::kAccentPrimary);
       ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
     }
-    if (ImGui::Button(label, ImVec2(76.0f, 20.0f))) active_pid_tab_ = idx;
+    if (ImGui::Button(label, ImVec2(90.0f, 24.0f))) active_pid_tab_ = idx;
     if (selected) ImGui::PopStyleColor(2);
   };
   pid_tab_btn("Servo PID", 0);
@@ -193,34 +171,14 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   }
 
   ImGui::Spacing();
-  if (ImGui::Button("Apply Gains")) {
+  if (ImGui::Button("Apply Gains", ImVec2(108.0f, 26.0f))) {
     SendParametersCommand(store);
   }
   ImGui::SameLine();
-  if (ImGui::Button("Reset")) {
+  if (ImGui::Button("Reset", ImVec2(76.0f, 26.0f))) {
     ResetDefaults();
     SendParametersCommand(store);
   }
-
-  ImGui::Separator();
-
-  // 4. ServoOverride
-  if (ImGui::Checkbox("Manual Pan Override", &manual_pan_override_)) {
-    SendGimbalCommand(store);
-  }
-
-  ImGui::BeginDisabled(!manual_pan_override_);
-  const float reset_w = 52.0f;
-  ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - reset_w - 8.0f));
-  if (ImGui::SliderFloat("##pan_slider", &manual_pan_deg_, -75.0f, 75.0f, "%.1f deg")) {
-    SendGimbalCommand(store);
-  }
-  ImGui::SameLine();
-  if (ImGui::Button("0 deg", ImVec2(reset_w, 0.0f))) {
-    manual_pan_deg_ = 0.0f;
-    SendGimbalCommand(store);
-  }
-  ImGui::EndDisabled();
 }
 
 }  // namespace sheriff::ui

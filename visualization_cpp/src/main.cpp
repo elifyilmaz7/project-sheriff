@@ -75,12 +75,12 @@ int main() {
 #ifdef _WIN32
   if (FILE* f = fopen("C:/Windows/Fonts/segoeui.ttf", "rb")) {
     fclose(f);
-    io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 16.0f);
+    io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 19.0f);
   }
 #else
   if (FILE* f = fopen("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "rb")) {
     fclose(f);
-    io.Fonts->AddFontFromFileTTF("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 15.5f);
+    io.Fonts->AddFontFromFileTTF("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 18.5f);
   }
 #endif
 

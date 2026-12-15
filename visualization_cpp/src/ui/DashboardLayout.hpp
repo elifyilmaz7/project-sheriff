@@ -20,9 +20,14 @@ enum class LayoutPreset {
 class DashboardLayout {
  public:
   DashboardLayout(GLFWwindow* window, core::TelemetryStore& store, net::WsTelemetryClient& ws_client);
+  ~DashboardLayout();
+
   void Render();
+  void SyncNativeMenuChecks();
+  bool HandleNativeMenuCommand(unsigned int cmd_id);
 
  private:
+  void InstallNativeTopBarMenu();
   void BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, LayoutPreset preset);
   void RenderTopTitleControlBar(const core::TelemetrySnapshot& snap);
   void RenderBottomStatusBar(const core::TelemetrySnapshot& snap);
@@ -49,12 +54,6 @@ class DashboardLayout {
   int startup_layout_frames_ = 3;
   ImVec2 last_dock_size_{0.0f, 0.0f};
   LayoutPreset active_preset_ = LayoutPreset::Balanced;
-
-  bool dragging_window_ = false;
-  double drag_start_screen_x_ = 0.0;
-  double drag_start_screen_y_ = 0.0;
-  int drag_start_win_x_ = 0;
-  int drag_start_win_y_ = 0;
 
   float source_switch_anim_ = 0.0f;
 

@@ -3,6 +3,15 @@
 #include "imgui_internal.h"
 #include <GLFW/glfw3.h>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -16,9 +25,44 @@ constexpr const char* kWinCharts   = "Telemetry Plots (10 s)###PanelCharts";
 constexpr const char* kWinConsole  = "Control & PID Tuning###PanelConsole";
 constexpr const char* kWinTimeline = "FSM & Event Log###PanelTimeline";
 
+#ifdef _WIN32
+constexpr UINT kCmdToggleTwin     = 41001;
+constexpr UINT kCmdToggleCharts   = 41002;
+constexpr UINT kCmdToggleConsole  = 41003;
+constexpr UINT kCmdToggleTimeline = 41004;
+constexpr UINT kCmdPresetBalanced = 41005;
+constexpr UINT kCmdPresetPlots    = 41006;
+
+struct NativeMenuState {
+  HWND hwnd = nullptr;
+  WNDPROC prev_proc = nullptr;
+  HMENU menu_bar = nullptr;
+  HMENU appearance_popup = nullptr;
+  DashboardLayout* layout = nullptr;
+};
+
+NativeMenuState g_native_menu;
+
+LRESULT CALLBACK NativeMenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  if (msg == WM_INITMENUPOPUP && g_native_menu.layout &&
+      reinterpret_cast<HMENU>(wParam) == g_native_menu.appearance_popup) {
+    g_native_menu.layout->SyncNativeMenuChecks();
+  } else if (msg == WM_COMMAND && HIWORD(wParam) == 0 && g_native_menu.layout) {
+    if (g_native_menu.layout->HandleNativeMenuCommand(LOWORD(wParam))) {
+      return 0;
+    }
+  }
+  if (g_native_menu.prev_proc) {
+    return CallWindowProcW(g_native_menu.prev_proc, hwnd, msg, wParam, lParam);
+  }
+  return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+#endif
+
+#ifndef _WIN32
 void DrawAppearanceMenuItem(const char* label, bool* visible, ImVec4 led_color) {
   ImGui::PushID(label);
-  const float row_h = 24.0f;
+  const float row_h = 26.0f;
   const float avail_w = ImGui::GetContentRegionAvail().x;
   if (ImGui::InvisibleButton("##item", ImVec2(avail_w, row_h))) {
     *visible = !(*visible);
@@ -51,6 +95,7 @@ void DrawAppearanceMenuItem(const char* label, bool* visible, ImVec4 led_color) 
 
   ImGui::PopID();
 }
+#endif
 
 bool DrawSourceToggleSwitch(bool is_live_ws, float& anim_t, float dt) {
   const float target = is_live_ws ? 1.0f : 0.0f;
@@ -62,11 +107,11 @@ bool DrawSourceToggleSwitch(bool is_live_ws, float& anim_t, float dt) {
   const ImVec2 left_sz = ImGui::CalcTextSize(left_lbl);
   const ImVec2 right_sz = ImGui::CalcTextSize(right_lbl);
 
-  constexpr float kPillW = 42.0f;
-  constexpr float kPillH = 20.0f;
-  constexpr float kGap = 7.0f;
+  constexpr float kPillW = 44.0f;
+  constexpr float kPillH = 22.0f;
+  constexpr float kGap = 8.0f;
   const float total_w = left_sz.x + kGap + kPillW + kGap + right_sz.x + 8.0f;
-  const float total_h = 24.0f;
+  const float total_h = 26.0f;
 
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
   const bool clicked = ImGui::InvisibleButton("##SourceModeSwitch", ImVec2(total_w, total_h));
@@ -98,8 +143,8 @@ bool DrawSourceToggleSwitch(bool is_live_ws, float& anim_t, float dt) {
       ImGui::ColorConvertFloat4ToU32(hovered ? Palette::kBorderActive : Palette::kBorderSubtle),
       kPillH * 0.5f);
 
-  const float knob_r = 7.0f;
-  const float knob_x = (pill_x0 + 10.0f) + anim_t * (kPillW - 20.0f);
+  const float knob_r = 7.5f;
+  const float knob_x = (pill_x0 + 11.0f) + anim_t * (kPillW - 22.0f);
   dl->AddCircleFilled(ImVec2(knob_x, cy), knob_r, IM_COL32(255, 255, 255, 255));
   dl->AddCircle(ImVec2(knob_x, cy), knob_r, IM_COL32(0, 0, 0, 35), 0, 1.0f);
 
@@ -111,7 +156,109 @@ bool DrawSourceToggleSwitch(bool is_live_ws, float& anim_t, float dt) {
 }  // namespace
 
 DashboardLayout::DashboardLayout(GLFWwindow* window, core::TelemetryStore& store, net::WsTelemetryClient& ws_client)
-    : window_(window), store_(store), ws_client_(ws_client) {}
+    : window_(window), store_(store), ws_client_(ws_client) {
+  InstallNativeTopBarMenu();
+}
+
+DashboardLayout::~DashboardLayout() {
+#ifdef _WIN32
+  if (g_native_menu.layout == this) {
+    if (g_native_menu.hwnd && g_native_menu.prev_proc) {
+      SetWindowLongPtrW(g_native_menu.hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_native_menu.prev_proc));
+    }
+    if (g_native_menu.hwnd) {
+      SetMenu(g_native_menu.hwnd, nullptr);
+    }
+    if (g_native_menu.menu_bar) {
+      DestroyMenu(g_native_menu.menu_bar);
+    }
+    g_native_menu = NativeMenuState{};
+  }
+#endif
+}
+
+void DashboardLayout::InstallNativeTopBarMenu() {
+#ifdef _WIN32
+  if (!window_) return;
+  HWND hwnd = glfwGetWin32Window(window_);
+  if (!hwnd) return;
+
+  HMENU menu_bar = CreateMenu();
+  HMENU popup = CreatePopupMenu();
+  if (!menu_bar || !popup) return;
+
+  AppendMenuW(popup, MF_STRING | MF_CHECKED, kCmdToggleTwin, L"3D View");
+  AppendMenuW(popup, MF_STRING | MF_CHECKED, kCmdToggleCharts, L"Plots");
+  AppendMenuW(popup, MF_STRING | MF_CHECKED, kCmdToggleConsole, L"Control");
+  AppendMenuW(popup, MF_STRING | MF_CHECKED, kCmdToggleTimeline, L"Events");
+  AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(popup, MF_STRING | MF_CHECKED, kCmdPresetBalanced, L"Balanced (3-Column)");
+  AppendMenuW(popup, MF_STRING | MF_UNCHECKED, kCmdPresetPlots, L"Plots Focus");
+
+  AppendMenuW(menu_bar, MF_POPUP, reinterpret_cast<UINT_PTR>(popup), L"Appearance");
+  SetMenu(hwnd, menu_bar);
+  DrawMenuBar(hwnd);
+
+  g_native_menu.hwnd = hwnd;
+  g_native_menu.menu_bar = menu_bar;
+  g_native_menu.appearance_popup = popup;
+  g_native_menu.layout = this;
+  g_native_menu.prev_proc = reinterpret_cast<WNDPROC>(
+      SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(NativeMenuWndProc)));
+#endif
+}
+
+void DashboardLayout::SyncNativeMenuChecks() {
+#ifdef _WIN32
+  if (!g_native_menu.appearance_popup) return;
+  CheckMenuItem(g_native_menu.appearance_popup, kCmdToggleTwin, MF_BYCOMMAND | (visible_twin_ ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(g_native_menu.appearance_popup, kCmdToggleCharts, MF_BYCOMMAND | (visible_charts_ ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(g_native_menu.appearance_popup, kCmdToggleConsole, MF_BYCOMMAND | (visible_console_ ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(g_native_menu.appearance_popup, kCmdToggleTimeline, MF_BYCOMMAND | (visible_timeline_ ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(
+      g_native_menu.appearance_popup,
+      kCmdPresetBalanced,
+      MF_BYCOMMAND | (active_preset_ == LayoutPreset::Balanced ? MF_CHECKED : MF_UNCHECKED));
+  CheckMenuItem(
+      g_native_menu.appearance_popup,
+      kCmdPresetPlots,
+      MF_BYCOMMAND | (active_preset_ == LayoutPreset::PlotsFocus ? MF_CHECKED : MF_UNCHECKED));
+#endif
+}
+
+bool DashboardLayout::HandleNativeMenuCommand(unsigned int cmd_id) {
+#ifdef _WIN32
+  switch (cmd_id) {
+    case kCmdToggleTwin:
+      visible_twin_ = !visible_twin_;
+      return true;
+    case kCmdToggleCharts:
+      visible_charts_ = !visible_charts_;
+      return true;
+    case kCmdToggleConsole:
+      visible_console_ = !visible_console_;
+      return true;
+    case kCmdToggleTimeline:
+      visible_timeline_ = !visible_timeline_;
+      return true;
+    case kCmdPresetBalanced:
+      visible_twin_ = visible_charts_ = visible_console_ = visible_timeline_ = true;
+      active_preset_ = LayoutPreset::Balanced;
+      needs_layout_rebuild_ = true;
+      return true;
+    case kCmdPresetPlots:
+      visible_twin_ = visible_charts_ = visible_console_ = visible_timeline_ = true;
+      active_preset_ = LayoutPreset::PlotsFocus;
+      needs_layout_rebuild_ = true;
+      return true;
+    default:
+      break;
+  }
+#else
+  (void)cmd_id;
+#endif
+  return false;
+}
 
 void DashboardLayout::BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, LayoutPreset preset) {
   constexpr ImGuiDockNodeFlags kLockedNodeFlags =
@@ -134,7 +281,7 @@ void DashboardLayout::BuildDockLayout(ImGuiID dockspace_id, ImVec2 dock_size, La
 
   ImGuiID dock_right_top = 0;
   ImGuiID dock_right_bottom = 0;
-  ImGui::DockBuilderSplitNode(dock_right, ImGuiDir_Up, 0.56f, &dock_right_top, &dock_right_bottom);
+  ImGui::DockBuilderSplitNode(dock_right, ImGuiDir_Up, 0.52f, &dock_right_top, &dock_right_bottom);
 
   for (ImGuiID id : {dock_left, dock_middle, dock_right_top, dock_right_bottom}) {
     if (ImGuiDockNode* node = ImGui::DockBuilderGetNode(id)) {
@@ -180,7 +327,7 @@ void DashboardLayout::Render() {
 
   RenderTopTitleControlBar(snap);
 
-  constexpr float kStatusBarHeight = 28.0f;
+  constexpr float kStatusBarHeight = 32.0f;
   const float dock_height = std::max(40.0f, ImGui::GetContentRegionAvail().y - kStatusBarHeight);
   const ImVec2 dock_size(ImGui::GetContentRegionAvail().x, dock_height);
 
@@ -217,18 +364,18 @@ void DashboardLayout::Render() {
 }
 
 void DashboardLayout::RenderTopTitleControlBar(const core::TelemetrySnapshot& snap) {
-  constexpr float kTopBarH = 34.0f;
+  constexpr float kTopBarH = 38.0f;
   ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::kBarBg);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
   ImGui::BeginChild("TopTitleControlBar", ImVec2(0.0f, kTopBarH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   ImGui::PopStyleVar();
 
+#ifndef _WIN32
   const ImVec2 bar_p0 = ImGui::GetWindowPos();
-
-  ImGui::SetCursorPos(ImVec2(10.0f, 5.0f));
+  ImGui::SetCursorPos(ImVec2(10.0f, 6.0f));
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.922f, 0.933f, 0.949f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.875f, 0.890f, 0.918f, 1.00f));
-  if (ImGui::Button("Appearance  v", ImVec2(106.0f, 24.0f))) {
+  if (ImGui::Button("Appearance  v", ImVec2(118.0f, 26.0f))) {
     ImGui::OpenPopup("AppearanceMenuPopup");
   }
   ImGui::PopStyleColor(2);
@@ -250,12 +397,12 @@ void DashboardLayout::RenderTopTitleControlBar(const core::TelemetrySnapshot& sn
 
     ImGui::TextColored(Palette::kTextSecondary, "LAYOUT PRESET");
     ImGui::Spacing();
-    if (ImGui::Selectable("  Balanced (3-Column)", active_preset_ == LayoutPreset::Balanced, 0, ImVec2(185.0f, 22.0f))) {
+    if (ImGui::Selectable("  Balanced (3-Column)", active_preset_ == LayoutPreset::Balanced, 0, ImVec2(205.0f, 24.0f))) {
       visible_twin_ = visible_charts_ = visible_console_ = visible_timeline_ = true;
       active_preset_ = LayoutPreset::Balanced;
       needs_layout_rebuild_ = true;
     }
-    if (ImGui::Selectable("  Plots Focus", active_preset_ == LayoutPreset::PlotsFocus, 0, ImVec2(185.0f, 22.0f))) {
+    if (ImGui::Selectable("  Plots Focus", active_preset_ == LayoutPreset::PlotsFocus, 0, ImVec2(205.0f, 24.0f))) {
       visible_twin_ = visible_charts_ = visible_console_ = visible_timeline_ = true;
       active_preset_ = LayoutPreset::PlotsFocus;
       needs_layout_rebuild_ = true;
@@ -264,13 +411,12 @@ void DashboardLayout::RenderTopTitleControlBar(const core::TelemetrySnapshot& sn
   }
   ImGui::PopStyleColor();
   ImGui::PopStyleVar();
+  ImGui::SameLine(0.0f, 12.0f);
+#else
+  ImGui::SetCursorPos(ImVec2(10.0f, 6.0f));
+#endif
 
-  ImGui::SameLine(0.0f, 10.0f);
-  ImGui::SetCursorPosY(8.0f);
-  ImGui::TextColored(Palette::kTextSecondary, "|");
-
-  ImGui::SameLine(0.0f, 10.0f);
-  ImGui::SetCursorPosY(5.0f);
+  ImGui::SetCursorPosY(6.0f);
   const bool is_live_ws = (snap.source == core::TelemetrySource::WebSocket);
   if (DrawSourceToggleSwitch(is_live_ws, source_switch_anim_, ImGui::GetIO().DeltaTime)) {
     if (!is_live_ws) {
@@ -284,32 +430,32 @@ void DashboardLayout::RenderTopTitleControlBar(const core::TelemetrySnapshot& sn
 
   if (is_live_ws) {
     ImGui::SameLine(0.0f, 8.0f);
-    ImGui::SetCursorPosY(5.0f);
-    ImGui::SetNextItemWidth(156.0f);
+    ImGui::SetCursorPosY(6.0f);
+    ImGui::SetNextItemWidth(175.0f);
     ImGui::InputTextWithHint("##ws_url", "ws://localhost:8000/ws/ui", ws_url_, sizeof(ws_url_));
     ImGui::SameLine(0.0f, 4.0f);
-    ImGui::SetCursorPosY(5.0f);
-    ImGui::SetNextItemWidth(72.0f);
+    ImGui::SetCursorPosY(6.0f);
+    ImGui::SetNextItemWidth(80.0f);
     ImGui::InputTextWithHint("##ws_key", "Key", ws_key_, sizeof(ws_key_), ImGuiInputTextFlags_Password);
     ImGui::SameLine(0.0f, 4.0f);
-    ImGui::SetCursorPosY(5.0f);
-    if (ImGui::Button("Connect", ImVec2(64.0f, 24.0f))) {
+    ImGui::SetCursorPosY(6.0f);
+    if (ImGui::Button("Connect", ImVec2(76.0f, 26.0f))) {
       ws_client_.Connect(ws_url_, ws_key_);
     }
   }
 
-  ImGui::SameLine(0.0f, 10.0f);
-  ImGui::SetCursorPosY(5.0f);
+  ImGui::SameLine(0.0f, 12.0f);
+  ImGui::SetCursorPosY(6.0f);
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.992f, 0.941f, 0.835f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.984f, 0.906f, 0.745f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_Text, Palette::kStatusWarn);
-  if (ImGui::Button(snap.drop_remaining_s > 0.0f ? "DROPPING..." : "TEST LINK DROP", ImVec2(112.0f, 24.0f))) {
+  if (ImGui::Button(snap.drop_remaining_s > 0.0f ? "DROPPING..." : "TEST LINK DROP", ImVec2(132.0f, 26.0f))) {
     store_.TriggerLinkDrop(10.0f);
   }
   ImGui::PopStyleColor(3);
 
-  ImGui::SameLine(0.0f, 10.0f);
-  ImGui::SetCursorPosY(8.0f);
+  ImGui::SameLine(0.0f, 12.0f);
+  ImGui::SetCursorPosY(9.0f);
   if (snap.status == core::LinkStatus::Connected) {
     ImGui::TextColored(Palette::kStatusOk, "CONNECTED");
   } else if (snap.status == core::LinkStatus::LinkLost) {
@@ -326,7 +472,7 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
   ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::kBarBg);
   ImGui::BeginChild(
       "BottomStatusBar",
-      ImVec2(0.0f, 28.0f),
+      ImVec2(0.0f, 32.0f),
       true,
       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
@@ -336,7 +482,7 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
   const double battery_v = snap.latest ? snap.latest->battery_v : 0.0;
   const int wd = snap.latest ? snap.latest->watchdog : 0;
 
-  ImGui::SetCursorPos(ImVec2(10.0f, 5.0f));
+  ImGui::SetCursorPos(ImVec2(10.0f, 6.0f));
   ImGui::TextColored(Palette::kTextSecondary, "PHASE:");
   ImGui::SameLine();
   ImGui::TextColored(Palette::kStatusOk, "%s", phase.c_str());
@@ -367,7 +513,7 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
 
   const float text_w = ImGui::CalcTextSize(right_buf).x;
   const float avail_w = ImGui::GetWindowWidth();
-  if (avail_w > text_w + 360.0f) {
+  if (avail_w > text_w + 420.0f) {
     ImGui::SameLine(avail_w - text_w - 14.0f);
   } else {
     ImGui::SameLine();

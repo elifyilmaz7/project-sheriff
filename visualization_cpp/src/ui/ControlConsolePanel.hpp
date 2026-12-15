@@ -20,7 +20,6 @@ class ControlConsolePanel {
 
  private:
   void SendParametersCommand(core::TelemetryStore& store);
-  void SendGimbalCommand(core::TelemetryStore& store);
   void ResetDefaults();
   std::uint64_t NextCmdId() {
     return next_cmd_id_.fetch_add(1, std::memory_order_relaxed);
@@ -37,9 +36,7 @@ class ControlConsolePanel {
   core::PidGains steer_pid_{0.60f, 0.01f, 0.12f};
   core::PidGains speed_pid_{0.80f, 0.05f, 0.04f};
 
-  bool manual_pan_override_ = false;
-  float manual_pan_deg_     = 0.0f;
-  bool local_strobe_test_   = false;
+  bool local_strobe_test_ = false;
 
   std::atomic<std::uint64_t> next_cmd_id_{1};
   static inline std::atomic<float> s_active_capture_dist_m_{0.60f};

@@ -153,6 +153,235 @@ bool DrawSourceToggleSwitch(bool is_live_ws, float& anim_t, float dt) {
 
   return clicked;
 }
+
+ImU32 LerpCol(int r0, int g0, int b0, int r1, int g1, int b1, float t) {
+  const float u = std::clamp(t, 0.0f, 1.0f);
+  return IM_COL32(
+      static_cast<int>(r0 + (r1 - r0) * u + 0.5f),
+      static_cast<int>(g0 + (g1 - g0) * u + 0.5f),
+      static_cast<int>(b0 + (b1 - b0) * u + 0.5f),
+      255);
+}
+
+void BuildTrapezoidPts(
+    float cx,
+    float y_top,
+    float y_bot,
+    float top_half,
+    float bot_half,
+    float bevel_r,
+    ImVec2 out[6]) {
+  const float dx = bot_half - top_half;
+  const float dy = std::max(1.0f, y_bot - y_top);
+  const float slope_len = std::sqrt(dx * dx + dy * dy);
+  const float ux = dx / slope_len;
+  const float uy = dy / slope_len;
+  const float r = std::min({bevel_r, slope_len * 0.28f, top_half * 0.35f});
+
+  out[0] = ImVec2(cx - bot_half, y_bot);
+  out[1] = ImVec2(cx - top_half - ux * r, y_top + uy * r);
+  out[2] = ImVec2(cx - top_half + r, y_top);
+  out[3] = ImVec2(cx + top_half - r, y_top);
+  out[4] = ImVec2(cx + top_half + ux * r, y_top + uy * r);
+  out[5] = ImVec2(cx + bot_half, y_bot);
+}
+
+float TrapezoidHalfWidthAtY(const ImVec2 p[6], float cx, float y) {
+  if (y <= p[3].y) return p[3].x - cx;
+  if (y <= p[4].y) {
+    const float t = (y - p[3].y) / std::max(0.001f, p[4].y - p[3].y);
+    return (p[3].x + (p[4].x - p[3].x) * t) - cx;
+  }
+  const float t = (y - p[4].y) / std::max(0.001f, p[5].y - p[4].y);
+  return (p[4].x + (p[5].x - p[4].x) * t) - cx;
+}
+
+float MeasureTrackedTextWidth(ImFont* font, float size, const char* text, float tracking, int* out_len) {
+  float width = 0.0f;
+  int count = 0;
+  for (const char* p = text; *p != '\0'; ++p) {
+    width += font->CalcTextSizeA(size, 10000.0f, 0.0f, p, p + 1).x;
+    ++count;
+  }
+  if (count > 1) width += tracking * static_cast<float>(count - 1);
+  if (out_len) *out_len = count;
+  return width;
+}
+
+void DrawTrackedText(
+    ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float tracking) {
+  float x = pos.x;
+  for (const char* p = text; *p != '\0'; ++p) {
+    dl->AddText(font, size, ImVec2(x, pos.y), col, p, p + 1);
+    x += font->CalcTextSizeA(size, 10000.0f, 0.0f, p, p + 1).x + tracking;
+  }
+}
+
+void DrawVanguardShield(ImDrawList* dl, ImVec2 center, float r) {
+  auto pt = [&](float nx, float ny) {
+    return ImVec2(center.x + nx * r, center.y + ny * r);
+  };
+
+  // Merkez elmas/kalkan çekirdeği
+  dl->AddTriangleFilled(pt(0.00f, -0.70f), pt(-0.25f, -0.50f), pt(0.00f, 0.20f), IM_COL32(226, 236, 246, 255));
+  dl->AddTriangleFilled(pt(0.00f, -0.70f), pt(0.00f, 0.20f), pt(0.25f, -0.50f), IM_COL32(148, 174, 200, 255));
+  dl->AddLine(pt(-0.25f, -0.50f), pt(0.00f, -0.70f), IM_COL32(242, 248, 255, 210), 1.0f);
+
+  // Simetrik fasetli üst kanatlar ve alt zırhlı çene parçaları
+  for (int side = -1; side <= 1; side += 2) {
+    const float sx = static_cast<float>(side);
+    const bool left = (side < 0);
+
+    const ImU32 c_brow   = left ? IM_COL32(222, 232, 244, 255) : IM_COL32(174, 194, 216, 255);
+    const ImU32 c_cheek  = left ? IM_COL32(168, 188, 210, 255) : IM_COL32(118, 142, 168, 255);
+    const ImU32 c_jaw_up = left ? IM_COL32(210, 224, 238, 255) : IM_COL32(158, 180, 204, 255);
+    const ImU32 c_jaw_lo = left ? IM_COL32(142, 166, 192, 255) : IM_COL32(98, 122, 148, 255);
+
+    const ImVec2 w_out_top = pt(sx * 0.92f, -0.64f);
+    const ImVec2 w_in_top  = pt(sx * 0.37f, -0.44f);
+    const ImVec2 w_out_mid = pt(sx * 0.78f, -0.04f);
+    const ImVec2 w_in_bot  = pt(sx * 0.14f,  0.34f);
+
+    dl->AddTriangleFilled(w_out_top, w_in_top, w_out_mid, c_brow);
+    dl->AddTriangleFilled(w_in_top, w_in_bot, w_out_mid, c_cheek);
+
+    const ImVec2 j_out_top = pt(sx * 0.70f, 0.16f);
+    const ImVec2 j_out_mid = pt(sx * 0.56f, 0.48f);
+    const ImVec2 j_in_top  = pt(sx * 0.09f, 0.52f);
+    const ImVec2 j_tip     = pt(sx * 0.09f, 0.92f);
+
+    dl->AddTriangleFilled(j_out_top, j_in_top, j_out_mid, c_jaw_up);
+    dl->AddTriangleFilled(j_out_mid, j_in_top, j_tip, c_jaw_lo);
+
+    dl->AddLine(w_out_top, w_in_top, IM_COL32(244, 249, 255, left ? 190 : 120), 1.0f);
+    dl->AddLine(j_out_top, j_in_top, IM_COL32(236, 244, 252, left ? 140 : 90), 1.0f);
+  }
+}
+
+void DrawVanguardBadge(ImVec2 bar_min, ImVec2 bar_max, float left_end_x, float right_start_x) {
+  const float cx = (bar_min.x + bar_max.x) * 0.5f;
+  const float safe_left = left_end_x + 14.0f;
+  const float safe_right = right_start_x - 14.0f;
+  const float max_half_w = std::min(cx - safe_left, safe_right - cx);
+
+  // Pencere çok darsa durum metinleriyle çakışmaması için çizme
+  if (max_half_w < 140.0f) return;
+
+  constexpr float kDesiredBotW = 438.0f;
+  constexpr float kDesiredH    = 64.0f;
+  constexpr float kDesiredSlope = 48.0f;
+
+  const float bot_w = std::min(kDesiredBotW, max_half_w * 2.0f);
+  const float scale = bot_w / kDesiredBotW;
+  const float h = kDesiredH * scale;
+  const float bot_half = bot_w * 0.5f;
+  const float top_half = bot_half - kDesiredSlope * scale;
+  const float y_bot = bar_max.y;
+  const float y_top = y_bot - h;
+
+  ImDrawList* dl = ImGui::GetForegroundDrawList(ImGui::GetMainViewport());
+
+  // 1. Yumuşak ortam gölgesi
+  for (int i = 3; i >= 1; --i) {
+    const float spread = static_cast<float>(i) * 3.0f * scale;
+    ImVec2 sh_pts[6];
+    BuildTrapezoidPts(cx, y_top - spread * 0.7f, y_bot, top_half + spread * 0.85f, bot_half + spread, 12.0f * scale, sh_pts);
+    dl->AddConvexPolyFilled(sh_pts, 6, IM_COL32(15, 22, 34, 16 + (4 - i) * 7));
+  }
+
+  // 2. Dış koyu metalik çerçeve
+  ImVec2 outer_pts[6];
+  BuildTrapezoidPts(cx, y_top, y_bot, top_half, bot_half, 10.0f * scale, outer_pts);
+  dl->AddConvexPolyFilled(outer_pts, 6, IM_COL32(21, 27, 35, 255));
+  dl->AddPolyline(outer_pts, 6, IM_COL32(12, 16, 22, 235), ImDrawFlags_None, 1.4f);
+  dl->AddPolyline(outer_pts + 1, 4, IM_COL32(155, 180, 210, 155), ImDrawFlags_None, 1.2f);
+
+  // 3. İç gömme panel + pürüzsüz dikey metalik gradyan
+  const float inset = 5.5f * scale;
+  const float y_in_top = y_top + inset;
+  const float in_top_half = top_half - inset * 0.85f;
+  const float in_bot_half = bot_half - inset * 1.15f;
+  ImVec2 inner_pts[6];
+  BuildTrapezoidPts(cx, y_in_top, y_bot, in_top_half, in_bot_half, 7.0f * scale, inner_pts);
+  dl->AddConvexPolyFilled(inner_pts, 6, IM_COL32(28, 35, 45, 255));
+
+  constexpr int kGradStrips = 18;
+  const float in_h = std::max(1.0f, y_bot - y_in_top);
+  for (int i = 0; i < kGradStrips; ++i) {
+    const float t0 = static_cast<float>(i) / kGradStrips;
+    const float t1 = static_cast<float>(i + 1) / kGradStrips;
+    const float y0 = y_in_top + in_h * t0 + (i == 0 ? 0.6f : 0.0f);
+    const float y1 = y_in_top + in_h * t1 + (i + 1 < kGradStrips ? 0.55f : 0.0f);
+    const float hw0 = std::max(0.0f, TrapezoidHalfWidthAtY(inner_pts, cx, y0) - 0.8f);
+    const float hw1 = std::max(0.0f, TrapezoidHalfWidthAtY(inner_pts, cx, y1) - 0.8f);
+
+    const float tm = (t0 + t1) * 0.5f;
+    const ImU32 strip_col = (tm < 0.38f)
+                                ? LerpCol(62, 74, 92, 38, 47, 60, tm / 0.38f)
+                                : LerpCol(38, 47, 60, 20, 26, 35, (tm - 0.38f) / 0.62f);
+
+    dl->AddQuadFilled(
+        ImVec2(cx - hw0, y0),
+        ImVec2(cx + hw0, y0),
+        ImVec2(cx + hw1, y1),
+        ImVec2(cx - hw1, y1),
+        strip_col);
+  }
+
+  // İç pahlı kenar vurgusu
+  dl->AddPolyline(inner_pts, 6, IM_COL32(96, 116, 142, 130), ImDrawFlags_None, 1.0f);
+  dl->AddPolyline(inner_pts + 1, 4, IM_COL32(174, 200, 232, 180), ImDrawFlags_None, 1.3f);
+  dl->AddLine(
+      ImVec2(inner_pts[2].x + 2.0f, y_in_top + 1.5f),
+      ImVec2(inner_pts[3].x - 2.0f, y_in_top + 1.5f),
+      IM_COL32(204, 224, 248, 105),
+      1.0f);
+
+  // 4. Sol tarafta Vanguard kalkan amblemi + sağda 2 satır kurumsal tipografi
+  ImFont* font = ImGui::GetFont();
+  const char* title = "VANGUARD SYSTEMS";
+  const char* sub   = "CONTROL INTERFACE";
+
+  const float title_size = std::max(12.0f, 25.0f * scale);
+  const float sub_size   = std::max(8.5f, 18.0f * scale);
+
+  const ImVec2 title_sz = font->CalcTextSizeA(title_size, 10000.0f, 0.0f, title);
+  int sub_len = 0;
+  const float raw_sub_w = MeasureTrackedTextWidth(font, sub_size, sub, 0.0f, &sub_len);
+  const float tracking = (sub_len > 1)
+                             ? std::clamp((title_sz.x - raw_sub_w) / static_cast<float>(sub_len - 1), 0.6f * scale, 3.8f * scale)
+                             : 0.0f;
+  const float sub_w = raw_sub_w + tracking * static_cast<float>(std::max(0, sub_len - 1));
+  const float sub_h = font->CalcTextSizeA(sub_size, 10000.0f, 0.0f, sub).y;
+
+  const float logo_r = 21.0f * scale;
+  const float logo_w = logo_r * 1.84f;
+  const float logo_text_gap = 15.0f * scale;
+  const float text_col_w = std::max(title_sz.x, sub_w);
+  const float total_w = logo_w + logo_text_gap + text_col_w;
+
+  const float inner_cy = (y_in_top + y_bot) * 0.5f - 0.5f * scale;
+  const float start_x = cx - total_w * 0.5f;
+
+  const ImVec2 logo_center(start_x + logo_w * 0.5f, inner_cy - 0.11f * logo_r);
+  DrawVanguardShield(dl, logo_center, logo_r);
+
+  const float line_gap = -2.0f * scale;
+  const float text_block_h = title_sz.y + line_gap + sub_h;
+  const float text_x = start_x + logo_w + logo_text_gap;
+  const float title_y = inner_cy - text_block_h * 0.5f;
+  const float sub_y = title_y + title_sz.y + line_gap;
+
+  // Üst satır: hafif yarı-kalın (semibold) efektli parlak beyaz
+  const ImVec2 t_pos(text_x + (text_col_w - title_sz.x) * 0.5f, title_y);
+  const ImU32 title_col = IM_COL32(238, 243, 249, 255);
+  dl->AddText(font, title_size, t_pos, title_col, title);
+  dl->AddText(font, title_size, ImVec2(t_pos.x + 0.55f, t_pos.y), title_col, title);
+
+  // Alt satır: aralıklı gümüş-gri alt başlık
+  const ImVec2 s_pos(text_x + (text_col_w - sub_w) * 0.5f, sub_y);
+  DrawTrackedText(dl, font, sub_size, s_pos, IM_COL32(174, 186, 203, 255), sub, tracking);
+}
 }  // namespace
 
 DashboardLayout::DashboardLayout(GLFWwindow* window, core::TelemetryStore& store, net::WsTelemetryClient& ws_client)
@@ -501,6 +730,7 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
   ImGui::TextColored(Palette::kTextSecondary, "  SOURCE:");
   ImGui::SameLine();
   ImGui::Text("%s", snap.source == core::TelemetrySource::Sim ? "SIM" : "WS");
+  const float left_end_x = ImGui::GetItemRectMax().x;
 
   char right_buf[128];
   std::snprintf(
@@ -518,11 +748,17 @@ void DashboardLayout::RenderBottomStatusBar(const core::TelemetrySnapshot& snap)
   } else {
     ImGui::SameLine();
   }
+  const float right_start_x = ImGui::GetCursorScreenPos().x;
   ImGui::TextUnformatted(right_buf);
+
+  const ImVec2 bar_min = ImGui::GetWindowPos();
+  const ImVec2 bar_max(bar_min.x + ImGui::GetWindowSize().x, bar_min.y + ImGui::GetWindowSize().y);
+  DrawVanguardBadge(bar_min, bar_max, left_end_x, right_start_x);
 
   ImGui::EndChild();
   ImGui::PopStyleColor();
 }
+
 
 void DashboardLayout::RenderTwinPanel(const core::TelemetrySnapshot& snap, float dt) {
   ImGuiWindowClass cls;
@@ -538,10 +774,13 @@ void DashboardLayout::RenderChartsPanel() {
   ImGuiWindowClass cls;
   cls.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoCloseButton | ImGuiDockNodeFlags_NoWindowMenuButton;
   ImGui::SetNextWindowClass(&cls);
+  constexpr ImGuiWindowFlags kChartWinFlags =
+      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
   ImGui::Begin(kWinCharts, nullptr);
   charts_panel_.Render(store_);
   ImGui::End();
 }
+
 
 void DashboardLayout::RenderConsolePanel(const core::TelemetrySnapshot& snap) {
   ImGuiWindowClass cls;

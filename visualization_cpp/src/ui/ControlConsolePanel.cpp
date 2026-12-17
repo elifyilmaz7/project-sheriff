@@ -12,9 +12,6 @@ void ControlConsolePanel::ResetDefaults() {
   w_ref_px_ = 180;
   capture_dist_m_ = 0.60f;
   capture_time_s_ = 3;
-  servo_pid_ = core::PidGains{0.45f, 0.02f, 0.08f};
-  steer_pid_ = core::PidGains{0.60f, 0.01f, 0.12f};
-  speed_pid_ = core::PidGains{0.80f, 0.05f, 0.04f};
   s_active_capture_dist_m_.store(capture_dist_m_, std::memory_order_relaxed);
 }
 
@@ -24,9 +21,9 @@ void ControlConsolePanel::SendParametersCommand(core::TelemetryStore& store) {
   nlohmann::json payload = {
       {"cmd_id", NextCmdId()},
       {"type", "TUNE_PARAMS"},
-      {"servo_pid", {servo_pid_.kp, servo_pid_.ki, servo_pid_.kd}},
-      {"steer_pid", {steer_pid_.kp, steer_pid_.ki, steer_pid_.kd}},
-      {"speed_pid", {speed_pid_.kp, speed_pid_.ki, speed_pid_.kd}},
+      {"servo_pid", {0.45f, 0.02f, 0.08f}},
+      {"steer_pid", {0.60f, 0.01f, 0.12f}},
+      {"speed_pid", {0.80f, 0.05f, 0.04f}},
       {"vmax", vmax_},
       {"w_ref", static_cast<float>(w_ref_px_)},
       {"capture_dist_m", capture_dist_m_},
@@ -96,7 +93,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
 
   ImGui::Separator();
 
-  // 2. TuneParams Fields (Max Speed removed from UI)
+  // 2. TuneParams Fields (Max Speed & PID controls removed from UI)
   if (ImGui::BeginTable("ParamGrid", 3, ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
@@ -124,54 +121,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   }
 
   ImGui::Spacing();
-
-  // 3. PID Gains Selector (servo_pid, steer_pid, speed_pid)
-  auto pid_tab_btn = [&](const char* label, int idx) {
-    const bool selected = (active_pid_tab_ == idx);
-    if (selected) {
-      ImGui::PushStyleColor(ImGuiCol_Button, Palette::kAccentPrimary);
-      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
-    }
-    if (ImGui::Button(label, ImVec2(90.0f, 24.0f))) active_pid_tab_ = idx;
-    if (selected) ImGui::PopStyleColor(2);
-  };
-  pid_tab_btn("Servo PID", 0);
-  ImGui::SameLine();
-  pid_tab_btn("Steer PID", 1);
-  ImGui::SameLine();
-  pid_tab_btn("Speed PID", 2);
-
-  core::PidGains* active_gains =
-      (active_pid_tab_ == 0) ? &servo_pid_ : ((active_pid_tab_ == 1) ? &steer_pid_ : &speed_pid_);
-
-  if (ImGui::BeginTable("PidGrid", 3, ImGuiTableFlags_SizingStretchSame)) {
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextColored(Palette::kTextSecondary, "Kp");
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputFloat("##kp", &active_gains->kp, 0.0f, 0.0f, "%.3f")) {
-      active_gains->kp = std::clamp(active_gains->kp, 0.0f, 10.0f);
-    }
-
-    ImGui::TableSetColumnIndex(1);
-    ImGui::TextColored(Palette::kTextSecondary, "Ki");
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputFloat("##ki", &active_gains->ki, 0.0f, 0.0f, "%.3f")) {
-      active_gains->ki = std::clamp(active_gains->ki, 0.0f, 5.0f);
-    }
-
-    ImGui::TableSetColumnIndex(2);
-    ImGui::TextColored(Palette::kTextSecondary, "Kd");
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::InputFloat("##kd", &active_gains->kd, 0.0f, 0.0f, "%.3f")) {
-      active_gains->kd = std::clamp(active_gains->kd, 0.0f, 5.0f);
-    }
-
-    ImGui::EndTable();
-  }
-
-  ImGui::Spacing();
-  if (ImGui::Button("Apply Gains", ImVec2(108.0f, 26.0f))) {
+  if (ImGui::Button("Apply", ImVec2(84.0f, 26.0f))) {
     SendParametersCommand(store);
   }
   ImGui::SameLine();

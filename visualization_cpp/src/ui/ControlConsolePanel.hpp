@@ -31,11 +31,6 @@ class ControlConsolePanel {
   float capture_dist_m_ = 0.60f;
   int capture_time_s_   = 3;
 
-  int active_pid_tab_ = 0;  // 0: servo_pid, 1: steer_pid, 2: speed_pid
-  core::PidGains servo_pid_{0.45f, 0.02f, 0.08f};
-  core::PidGains steer_pid_{0.60f, 0.01f, 0.12f};
-  core::PidGains speed_pid_{0.80f, 0.05f, 0.04f};
-
   bool local_strobe_test_ = false;
 
   std::atomic<std::uint64_t> next_cmd_id_{1};

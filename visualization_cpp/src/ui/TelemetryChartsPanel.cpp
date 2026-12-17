@@ -251,7 +251,7 @@ void TelemetryChartsPanel::RenderPlotCard(
     float card_height) {
   ImGui::PushID(cfg.export_slug.c_str());
   ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::kSubcardBg);
-  ImGui::BeginChild("PlotCard", ImVec2(0.0f, card_height), true);
+  ImGui::BeginChild("PlotCard", ImVec2(0.0f, card_height), true,ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
   ImGui::TextUnformatted(cfg.title.c_str());
 

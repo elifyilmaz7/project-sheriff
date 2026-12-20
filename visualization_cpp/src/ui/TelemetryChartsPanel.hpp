@@ -22,12 +22,13 @@ struct PlotSeriesDesc {
 
 struct PlotCardConfig {
   std::string export_slug;
+  std::string short_label;
   std::string title;
-  std::string subtitle;
   std::string y_axis_label;
   double y_min = 0.0;
   double y_max = 1.0;
   int decimals = 2;
+  bool visible = true;
   std::vector<PlotSeriesDesc> series;
 };
 

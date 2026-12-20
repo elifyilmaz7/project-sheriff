@@ -434,36 +434,15 @@ void DigitalTwinRenderer::EnsureFramebufferSize(int width, int height) {
 }
 
 void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float dt) {
-  // Auto-manage camera stream lifecycle when switching between SIM and LIVE WS
   if (snap.source != last_telemetry_source_) {
     last_telemetry_source_ = snap.source;
-    if (snap.source == core::TelemetrySource::WebSocket && show_cam_pip_) {
-      cam_client_.Connect(cam_ws_url_);
-    } else if (snap.source == core::TelemetrySource::Sim) {
-      cam_client_.Disconnect();
-    }
+    // Disconnect any optional camera stream when switching sources; never auto-connect in LIVE mode
+    cam_client_.Disconnect();
   }
 
-  if (snap.latest && snap.latest->target_dist_m.has_value()) {
-    const double cur_t = snap.latest->t;
-    const double cur_d = *snap.latest->target_dist_m;
-    if (rate_ref_t_ < 0.0 || cur_t < rate_ref_t_) {
-      rate_ref_t_ = cur_t;
-      rate_ref_dist_ = cur_d;
-      dist_rate_mps_ = std::nullopt;
-    } else if (cur_t - rate_ref_t_ >= 0.25) {
-      dist_rate_mps_ = (cur_d - rate_ref_dist_) / (cur_t - rate_ref_t_);
-      rate_ref_t_ = cur_t;
-      rate_ref_dist_ = cur_d;
-    }
-  } else {
-    rate_ref_t_ = -1.0;
-    dist_rate_mps_ = std::nullopt;
-  }
+  ImGui::TextColored(ui::Palette::kTextSecondary, "Drag to orbit, right-drag to pan, scroll to zoom");
 
-  ImGui::TextColored(ui::Palette::kTextSecondary, "EGO FRAME (0,0)  |  MODELS: HW-CAD");
-
-  const float controls_w = 196.0f;
+  const float controls_w = 210.0f;
   const float right_x = ImGui::GetWindowWidth() - controls_w - 10.0f;
   if (right_x > ImGui::GetCursorPosX() + 10.0f) {
     ImGui::SameLine(right_x);
@@ -472,21 +451,20 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
   }
 
   if (show_cam_pip_) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ui::Palette::kStatusOk);
+    ImGui::PushStyleColor(ImGuiCol_Button, ui::Palette::kAccentPrimary);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::Palette::kAccentHover);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
   }
-  if (ImGui::Button("CAM PiP", ImVec2(86.0f, 0.0f))) {
+  if (ImGui::Button("Camera", ImVec2(92.0f, 0.0f))) {
     show_cam_pip_ = !show_cam_pip_;
-    if (show_cam_pip_ && snap.source == core::TelemetrySource::WebSocket && !cam_client_.IsActive()) {
-      cam_client_.Connect(cam_ws_url_);
-    } else if (!show_cam_pip_) {
+    if (!show_cam_pip_) {
       cam_client_.Disconnect();
     }
   }
-  if (show_cam_pip_) ImGui::PopStyleColor(2);
+  if (show_cam_pip_) ImGui::PopStyleColor(3);
   ImGui::SameLine();
 
-  if (ImGui::Button("RECENTER", ImVec2(98.0f, 0.0f))) {
+  if (ImGui::Button("Reset View", ImVec2(106.0f, 0.0f))) {
     preset_ = CameraPreset::Chase;
   }
 
@@ -495,7 +473,7 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
   const int h = std::max(64, static_cast<int>(avail.y));
 
   if (!EnsureInitialized()) {
-    ImGui::TextColored(ui::Palette::kStatusDanger, "OpenGL 3.3 3D context initialization failed.");
+    ImGui::TextColored(ui::Palette::kStatusDanger, "OpenGL 3.3 initialization failed.");
     return;
   }
 
@@ -534,16 +512,6 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
   const float fw = static_cast<float>(w);
   const float fh = static_cast<float>(h);
 
-  char cap_label[32];
-  std::snprintf(cap_label, sizeof(cap_label), "%.2fm CAP", capture_range_m_);
-
-  DrawWorldLabel(dl, {0.0f, 0.05f, -0.62f}, last_vp_, canvas_min, fw, fh, "+X FWD", IM_COL32(195, 35, 35, 255));
-  DrawWorldLabel(dl, {-0.50f, 0.05f, 0.0f}, last_vp_, canvas_min, fw, fh, "+Y LEFT", IM_COL32(14, 135, 82, 255));
-  DrawWorldLabel(dl, {0.16f, 0.02f, -capture_range_m_}, last_vp_, canvas_min, fw, fh, cap_label, IM_COL32(14, 135, 82, 255));
-  DrawWorldLabel(dl, {0.14f, 0.02f, -1.0f}, last_vp_, canvas_min, fw, fh, "1.0m", IM_COL32(72, 80, 94, 240));
-  DrawWorldLabel(dl, {0.14f, 0.02f, -1.5f}, last_vp_, canvas_min, fw, fh, "1.5m", IM_COL32(72, 80, 94, 240));
-  DrawWorldLabel(dl, {0.18f, 0.02f, -2.0f}, last_vp_, canvas_min, fw, fh, "2.0m ToF", IM_COL32(72, 80, 94, 240));
-
   if (last_has_target_) {
     DrawWorldLabel(
         dl,
@@ -552,89 +520,10 @@ void DigitalTwinRenderer::RenderPanel(const core::TelemetrySnapshot& snap, float
         canvas_min,
         fw,
         fh,
-        "OUTLAW (REL)",
+        "OUTLAW",
         IM_COL32(185, 105, 10, 255));
   }
 
-  const ImU32 hud_bg = IM_COL32(252, 253, 255, 235);
-  const ImU32 hud_border = ImGui::ColorConvertFloat4ToU32(ui::Palette::kBorderSubtle);
-
-  const std::string lock_str = (snap.status == core::LinkStatus::LinkLost)
-                                   ? "LINK_LOST"
-                                   : (snap.latest ? snap.latest->lock_state : "SEARCH");
-  const ImVec4 lock_col = (snap.status == core::LinkStatus::LinkLost)
-                              ? ui::Palette::kStatusDanger
-                              : (lock_str == "LOCKED")
-                                    ? ui::Palette::kStatusOk
-                                    : (lock_str == "KALMAN")
-                                          ? ui::Palette::kStatusWarn
-                                          : ui::Palette::kTextSecondary;
-
-  const double drive_mag = snap.latest
-                               ? std::max(std::abs(snap.latest->vl), std::abs(snap.latest->vr))
-                               : 1.0;
-  const bool in_range = snap.latest && snap.latest->target_dist_m.has_value() &&
-                        (*snap.latest->target_dist_m <= static_cast<double>(capture_range_m_) + 0.05);
-  const bool drive_zero = (drive_mag < 0.05);
-  const bool rate_zero = dist_rate_mps_.has_value() && (std::abs(*dist_rate_mps_) < 0.06);
-  const bool stop_verified = in_range && drive_zero && rate_zero;
-
-  char range_line[80] = "RANGE: -- m  |  dd/dt: -- m/s";
-  char pan_line[80]   = "PAN: 0.0 deg  |  ERR_X: -- px";
-  char tof_line[120]  = "ToF [-35/0/+35]: CLR / CLR / CLR mm   |   DRIVE [L/R]: 0.00 / 0.00";
-
-  if (snap.latest) {
-    const auto& p = *snap.latest;
-    if (p.target_dist_m.has_value() && dist_rate_mps_.has_value()) {
-      std::snprintf(range_line, sizeof(range_line), "RANGE: %.2f m  |  dd/dt: %+.2f m/s", *p.target_dist_m, *dist_rate_mps_);
-    } else if (p.target_dist_m.has_value()) {
-      std::snprintf(range_line, sizeof(range_line), "RANGE: %.2f m  |  dd/dt: -- m/s", *p.target_dist_m);
-    }
-
-    if (p.err_x.has_value()) {
-      std::snprintf(pan_line, sizeof(pan_line), "PAN: %.1f deg  |  ERR_X: %.0f px", p.pan_deg, *p.err_x);
-    } else {
-      std::snprintf(pan_line, sizeof(pan_line), "PAN: %.1f deg  |  ERR_X: -- px", p.pan_deg);
-    }
-
-    auto fmt_tof = [](int mm, char* buf, std::size_t sz) {
-      if (mm <= 0 || mm > kTofMaxMm) std::snprintf(buf, sz, "CLR");
-      else std::snprintf(buf, sz, "%d", mm);
-    };
-    char t0[12], t1[12], t2[12];
-    fmt_tof(p.tof_mm[0], t0, sizeof(t0));
-    fmt_tof(p.tof_mm[1], t1, sizeof(t1));
-    fmt_tof(p.tof_mm[2], t2, sizeof(t2));
-    std::snprintf(
-        tof_line,
-        sizeof(tof_line),
-        "ToF [-35/0/+35]: %s / %s / %s mm   |   DRIVE [L/R]: %.2f / %.2f",
-        t0, t1, t2, p.vl, p.vr);
-  }
-
-  const ImVec2 tl_min(canvas_min.x + 10.0f, canvas_min.y + 10.0f);
-  const ImVec2 tl_max(tl_min.x + 312.0f, tl_min.y + 98.0f);
-  dl->AddRectFilled(tl_min, tl_max, hud_bg, 3.0f);
-  dl->AddRect(tl_min, tl_max, hud_border, 3.0f);
-  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 7.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextSecondary), "TRACK:");
-  dl->AddText(ImVec2(tl_min.x + 68.0f, tl_min.y + 7.0f), ImGui::ColorConvertFloat4ToU32(lock_col), lock_str.c_str());
-  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 27.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), range_line);
-  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 47.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), pan_line);
-  dl->AddLine(ImVec2(tl_min.x + 8.0f, tl_min.y + 70.0f), ImVec2(tl_max.x - 8.0f, tl_min.y + 70.0f), hud_border);
-  dl->AddText(ImVec2(tl_min.x + 9.0f, tl_min.y + 75.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextSecondary), "STOP PROOF:");
-  dl->AddText(
-      ImVec2(tl_min.x + 106.0f, tl_min.y + 75.0f),
-      ImGui::ColorConvertFloat4ToU32(stop_verified ? ui::Palette::kStatusOk : ui::Palette::kTextSecondary),
-      stop_verified ? "VERIFIED (u=0, dd/dt=0)" : "NOT STOPPED");
-
-  const float bl_w = std::min(fw - 20.0f, 540.0f);
-  const ImVec2 bl_min(canvas_min.x + 10.0f, canvas_min.y + fh - 38.0f);
-  const ImVec2 bl_max(bl_min.x + bl_w, bl_min.y + 28.0f);
-  dl->AddRectFilled(bl_min, bl_max, hud_bg, 3.0f);
-  dl->AddRect(bl_min, bl_max, hud_border, 3.0f);
-  dl->AddText(ImVec2(bl_min.x + 9.0f, bl_min.y + 5.0f), ImGui::ColorConvertFloat4ToU32(ui::Palette::kTextPrimary), tof_line);
-
-  // Live Camera PiP Window (Bottom-Right Corner)
   if (show_cam_pip_) {
     UpdateAndDrawCameraPip(snap, canvas_min, fw, fh);
   }
@@ -680,42 +569,44 @@ void DigitalTwinRenderer::UpdateAndDrawCameraPip(
     glBindTexture(GL_TEXTURE_2D, 0);
   }
 
-  const float max_pip_w = expand_cam_pip_ ? std::min(380.0f, fw * 0.56f) : std::min(248.0f, fw * 0.42f);
-  const float pip_w = std::max(160.0f, max_pip_w);
+  const float max_pip_w = expand_cam_pip_ ? std::min(380.0f, fw * 0.56f) : std::min(260.0f, fw * 0.42f);
+  const float pip_w = std::max(180.0f, max_pip_w);
   const float img_h = pip_w * (9.0f / 16.0f);
   const bool is_live_ws = (snap.source == core::TelemetrySource::WebSocket);
-  const float header_h = 24.0f;
-  const float footer_h = is_live_ws ? 28.0f : 0.0f;
+  const float header_h = 26.0f;
+  const float footer_h = is_live_ws ? 30.0f : 0.0f;
   const float pip_h = header_h + img_h + footer_h;
 
-  // Keep above bottom-left ToF bar on narrow viewports
-  const float bottom_margin = (fw < 840.0f) ? 46.0f : 10.0f;
-  const ImVec2 pip_pos(canvas_min.x + fw - pip_w - 10.0f, canvas_min.y + fh - pip_h - bottom_margin);
+  const ImVec2 pip_pos(canvas_min.x + fw - pip_w - 10.0f, canvas_min.y + fh - pip_h - 10.0f);
 
   ImGui::SetCursorScreenPos(pip_pos);
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.985f, 0.988f, 0.994f, 0.96f));
   ImGui::PushStyleColor(ImGuiCol_Border, ui::Palette::kBorderActive);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 3.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
   ImGui::BeginChild("CameraPipCard", ImVec2(pip_w, pip_h), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
   char cam_hdr[64];
-  std::snprintf(cam_hdr, sizeof(cam_hdr), "VISION [%s %.0ffps]", view.status_text.c_str(), view.fps);
+  if (view.connected) {
+    std::snprintf(cam_hdr, sizeof(cam_hdr), "Camera (%s, %.0f fps)", view.status_text.c_str(), view.fps);
+  } else {
+    std::snprintf(cam_hdr, sizeof(cam_hdr), "Camera (%s)", view.status_text.c_str());
+  }
   ImGui::TextColored(view.connected ? ui::Palette::kStatusOk : ui::Palette::kTextSecondary, "%s", cam_hdr);
 
   const float zoom_btn_w = 34.0f;
-  const float zoom_x = pip_w - zoom_btn_w - 6.0f;
+  const float zoom_x = pip_w - zoom_btn_w - 8.0f;
   if (zoom_x > ImGui::GetCursorPosX() + 6.0f) {
     ImGui::SameLine(zoom_x);
   } else {
     ImGui::SameLine();
   }
-  if (ImGui::SmallButton(expand_cam_pip_ ? "1X" : "2X")) {
+  if (ImGui::SmallButton(expand_cam_pip_ ? "1x" : "2x")) {
     expand_cam_pip_ = !expand_cam_pip_;
   }
 
-  const float inner_w = pip_w - 8.0f;
-  const float inner_h = img_h - 4.0f;
-  if (cam_tex_w_ > 0 && cam_tex_h_ > 0 && cam_tex_ != 0) {
+  const float inner_w = pip_w - 12.0f;
+  const float inner_h = img_h - 6.0f;
+  if (cam_tex_w_ > 0 && cam_tex_h_ > 0 && cam_tex_ != 0 && (view.connected || !is_live_ws)) {
     ImGui::Image(
         static_cast<ImTextureID>(static_cast<std::intptr_t>(cam_tex_)),
         ImVec2(inner_w, inner_h),
@@ -727,16 +618,21 @@ void DigitalTwinRenderer::UpdateAndDrawCameraPip(
     const ImVec2 rmin = ImGui::GetItemRectMin();
     const ImVec2 rmax = ImGui::GetItemRectMax();
     dl->AddRectFilled(rmin, rmax, IM_COL32(236, 240, 246, 255));
-    dl->AddText(ImVec2(rmin.x + 10.0f, (rmin.y + rmax.y) * 0.5f - 7.0f), IM_COL32(95, 104, 118, 255), "Waiting for JPEG stream...");
+    dl->AddText(ImVec2(rmin.x + 10.0f, (rmin.y + rmax.y) * 0.5f - 8.0f), IM_COL32(95, 104, 118, 255), "Optional stream (not connected)");
   }
 
   if (is_live_ws) {
-    const float btn_w = 48.0f;
-    ImGui::SetNextItemWidth(std::max(80.0f, inner_w - btn_w - 4.0f));
+    const bool active = cam_client_.IsActive();
+    const float btn_w = active ? 84.0f : 68.0f;
+    ImGui::SetNextItemWidth(std::max(80.0f, inner_w - btn_w - 6.0f));
     ImGui::InputTextWithHint("##cam_url", "ws://localhost:8000/ws/camera", cam_ws_url_, sizeof(cam_ws_url_));
     ImGui::SameLine();
-    if (ImGui::Button("Link", ImVec2(btn_w, 0.0f))) {
-      cam_client_.Connect(cam_ws_url_);
+    if (ImGui::Button(active ? "Disconnect" : "Connect", ImVec2(btn_w, 0.0f))) {
+      if (active) {
+        cam_client_.Disconnect();
+      } else {
+        cam_client_.Connect(cam_ws_url_);
+      }
     }
   }
 
@@ -802,7 +698,9 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
         glm::rotate(glm::mat4(1.0f), -bearing_rad * 0.35f, glm::vec3(0.0f, 1.0f, 0.0f));
     last_outlaw_pos_ = outlaw_pos;
 
-    const double outlaw_spin = (snap.latest->phase == "NOTIFY") ? 0.0 : 0.45;
+    const bool target_stopped =
+        (snap.latest->phase == "NOTIFY" || snap.latest->phase == "DOCUMENT" || snap.latest->phase == "ALIGN");
+    const double outlaw_spin = target_stopped ? 0.0 : 45.0;
     const double outlaw_m4[4] = {outlaw_spin, outlaw_spin, outlaw_spin, outlaw_spin};
     outlaw_model_.UpdateKinematics(dt, outlaw_m4, 0.0f, false, false, false);
   }

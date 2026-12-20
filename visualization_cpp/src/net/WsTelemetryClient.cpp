@@ -106,7 +106,7 @@ void WsTelemetryClient::ParseIncomingMessage(const std::string& raw_text) {
 
     const std::string msg_type = GetStringOr(j, "type", "telemetry");
 
-    // 1. Command ACK (schemas.py: Ack { type="ack", cmd_id, ok, reason })
+    // 1. Command ACK (server/schemas.h: ack)
     if (msg_type == "ack") {
       const int cmd_id = GetIntOr(j, "cmd_id", -1);
       const bool ok = j.contains("ok") && j["ok"].is_boolean() ? j["ok"].get<bool>() : false;
@@ -131,7 +131,7 @@ void WsTelemetryClient::ParseIncomingMessage(const std::string& raw_text) {
       return;
     }
 
-    // 2. Discrete Vehicle/Server Event (schemas.py: Event { type="event", seq, t, event, phase, data })
+    // 2. Discrete Vehicle/Server Event (server/schemas.h: event)
     if (msg_type == "event") {
       const double ev_t = GetDoubleOr(j, "t", 0.0);
       const std::string ev_name = GetStringOr(j, "event", "EVENT");
@@ -144,13 +144,13 @@ void WsTelemetryClient::ParseIncomingMessage(const std::string& raw_text) {
       return;
     }
 
-    // 3. Heartbeat (schemas.py: Heartbeat { type="heartbeat", source, seq, t })
+    // 3. Heartbeat (server/schemas.h: heartbeat)
     if (msg_type == "heartbeat") {
       store_.NotifyLinkAlive();
       return;
     }
 
-    // 4. Server Link Status (schemas.py: Link { type="link", status, loss_rate, rtt_ms })
+    // 4. Server Link Status (server/server.cpp: link)
     if (msg_type == "link") {
       const std::string st = GetStringOr(j, "status", "CONNECTED");
       const double loss_rate = GetDoubleOr(j, "loss_rate", 0.0);
@@ -162,30 +162,19 @@ void WsTelemetryClient::ParseIncomingMessage(const std::string& raw_text) {
       return;
     }
 
-    // 5. RTT Ping -> immediate Pong reply (schemas.py: Ping / Pong)
-    if (msg_type == "ping") {
-      if (j.contains("id") && j["id"].is_number_integer()) {
-        nlohmann::json pong = {
-            {"type", "pong"},
-            {"id", j["id"].get<int>()},
-        };
-        SendJson(pong.dump());
-      }
-      return;
-    }
-
-    // Ignore non-telemetry frame messages if multiplexed
+    // Ignore non-telemetry messages
     if (msg_type != "telemetry") {
       return;
     }
 
-    // 6. Telemetry Packet (schemas.py: Telemetry)
+    // 5. Telemetry Packet (server/schemas.h: telemetry)
     core::TelemetryPacket pkt;
     pkt.t = GetDoubleOr(j, "t", 0.0);
     pkt.seq = j.contains("seq") && j["seq"].is_number_unsigned()
                   ? j["seq"].get<std::uint64_t>()
                   : static_cast<std::uint64_t>(GetIntOr(j, "seq", 0));
     pkt.phase = GetStringOr(j, "phase", "PATROL");
+    pkt.visible = j.contains("visible") && j["visible"].is_boolean() && j["visible"].get<bool>();
 
     if (j.contains("lock_state") && j["lock_state"].is_string()) {
       pkt.lock_state = j["lock_state"].get<std::string>();
@@ -194,26 +183,22 @@ void WsTelemetryClient::ParseIncomingMessage(const std::string& raw_text) {
     } else if (j.contains("det_source") && j["det_source"].is_string()) {
       const std::string src = j["det_source"].get<std::string>();
       pkt.lock_state = (src == "KALMAN") ? "KALMAN" : (src == "YOLO" ? "LOCKED" : "SEARCH");
-    } else if (j.contains("visible") && j["visible"].is_boolean()) {
-      pkt.lock_state = j["visible"].get<bool>() ? "LOCKED" : "SEARCH";
     } else {
-      pkt.lock_state = "SEARCH";
+      pkt.lock_state = pkt.visible ? "LOCKED" : "SEARCH";
     }
 
-    pkt.vl = GetDoubleOr(j, "vl", 0.0);
-    pkt.vr = GetDoubleOr(j, "vr", 0.0);
-    pkt.vl_ref = GetDoubleOr(j, "vl_ref", pkt.vl);
-    pkt.vr_ref = GetDoubleOr(j, "vr_ref", pkt.vr);
+    // Wheel commands in percent [-100, +100]
+    pkt.wheel_l = GetDoubleOr(j, "wheel_l", 0.0);
+    pkt.wheel_r = GetDoubleOr(j, "wheel_r", 0.0);
 
-    const char* m4_key = j.contains("motors_m4") ? "motors_m4" : (j.contains("m4") ? "m4" : nullptr);
-    if (m4_key && j[m4_key].is_array() && j[m4_key].size() >= 4) {
+    if (j.contains("motors_m4") && j["motors_m4"].is_array() && j["motors_m4"].size() >= 4) {
       for (std::size_t i = 0; i < 4; ++i) {
-        if (j[m4_key][i].is_number()) {
-          pkt.motors_m4[i] = j[m4_key][i].get<double>();
+        if (j["motors_m4"][i].is_number()) {
+          pkt.motors_m4[i] = j["motors_m4"][i].get<double>();
         }
       }
     } else {
-      pkt.motors_m4 = {pkt.vl, pkt.vl, pkt.vr, pkt.vr};
+      pkt.motors_m4 = {pkt.wheel_l, pkt.wheel_l, pkt.wheel_r, pkt.wheel_r};
     }
 
     pkt.pan_deg = GetDoubleOr(j, "pan_deg", GetDoubleOr(j, "pan", 0.0));
@@ -221,6 +206,15 @@ void WsTelemetryClient::ParseIncomingMessage(const std::string& raw_text) {
 
     if (j.contains("err_x") && j["err_x"].is_number()) {
       pkt.err_x = j["err_x"].get<double>();
+    }
+    if (j.contains("w") && j["w"].is_number()) {
+      pkt.w_px = j["w"].get<double>();
+    }
+    if (j.contains("conf") && j["conf"].is_number()) {
+      pkt.conf = j["conf"].get<double>();
+    }
+    if (j.contains("target_heading_deg") && j["target_heading_deg"].is_number()) {
+      pkt.target_heading_deg = j["target_heading_deg"].get<double>();
     }
     if (j.contains("target_dist_m") && j["target_dist_m"].is_number()) {
       pkt.target_dist_m = j["target_dist_m"].get<double>();
@@ -239,6 +233,7 @@ void WsTelemetryClient::ParseIncomingMessage(const std::string& raw_text) {
                 (pkt.phase == "NOTIFY");
     pkt.battery_v = GetDoubleOr(j, "battery_v", GetDoubleOr(j, "vbat", 12.4));
     pkt.watchdog = GetIntOr(j, "wd", GetIntOr(j, "watchdog", 0));
+    pkt.capture_count_s = GetIntOr(j, "capture_count_s", 0);
 
     store_.PushPacket(std::move(pkt), core::TelemetrySource::WebSocket);
   } catch (...) {

@@ -33,7 +33,7 @@
 
 struct SimState {
     bool mission_active = true;
-    double vmax = 0.85;
+    double w_ref = 400.0;
     double capture_dist_m = 0.60;
     int capture_time_s = 3;
     bool pan_override_en = false;
@@ -54,8 +54,8 @@ struct TelemetryPkt {
     double pan_deg = 0.0;
     std::optional<double> heading_err_deg;
     std::optional<double> target_heading_deg;
-    double vl = 0.0;
-    double vr = 0.0;
+    double wheel_l = 0.0;
+    double wheel_r = 0.0;
     std::optional<int> tof[3];
     double battery_v = 12.42;
     int wd = 0;
@@ -92,15 +92,15 @@ static TelemetryPkt make_telemetry(
     std::optional<std::string> det_source, std::optional<double> err_x,
     std::optional<double> w_px, std::optional<double> conf,
     std::optional<double> target_dist_m, double pan_deg,
-    double vl, double vr, std::optional<int> tof0, std::optional<int> tof1, std::optional<int> tof2,
+    double wheel_l, double wheel_r, std::optional<int> tof0, std::optional<int> tof1, std::optional<int> tof2,
     double battery_v = 12.42, int wd = 0, int capture_count_s = 0)
 {
     TelemetryPkt p;
     p.seq = seq;
     p.t = t;
     p.phase = phase;
-    p.vl = std::clamp(vl, -1.5, 1.5);
-    p.vr = std::clamp(vr, -1.5, 1.5);
+    p.wheel_l = std::clamp(wheel_l, -100.0, 100.0);
+    p.wheel_r = std::clamp(wheel_r, -100.0, 100.0);
     p.pan_deg = std::clamp(pan_deg, -75.0, 75.0);
     p.tof[0] = tof0;
     p.tof[1] = tof1;
@@ -144,15 +144,13 @@ static std::string serialize_telemetry(const TelemetryPkt& p) {
         << "\"pan_deg\":" << std::setprecision(2) << round_to(p.pan_deg, 2) << ","
         << "\"heading_err_deg\":" << opt_double(p.heading_err_deg, 2) << ","
         << "\"target_heading_deg\":" << opt_double(p.target_heading_deg, 2) << ","
-        << "\"vl_ref\":" << std::setprecision(3) << round_to(p.vl, 3) << ","
-        << "\"vr_ref\":" << std::setprecision(3) << round_to(p.vr, 3) << ","
-        << "\"vl\":" << std::setprecision(3) << round_to(p.vl, 3) << ","
-        << "\"vr\":" << std::setprecision(3) << round_to(p.vr, 3) << ","
+        << "\"wheel_l\":" << std::setprecision(1) << round_to(p.wheel_l, 1) << ","
+        << "\"wheel_r\":" << std::setprecision(1) << round_to(p.wheel_r, 1) << ","
         << "\"motors_m4\":["
-            << std::setprecision(3) << round_to(p.vl, 3) << ","
-            << std::setprecision(3) << round_to(p.vl, 3) << ","
-            << std::setprecision(3) << round_to(p.vr, 3) << ","
-            << std::setprecision(3) << round_to(p.vr, 3) << "],"
+            << std::setprecision(1) << round_to(p.wheel_l, 1) << ","
+            << std::setprecision(1) << round_to(p.wheel_l, 1) << ","
+            << std::setprecision(1) << round_to(p.wheel_r, 1) << ","
+            << std::setprecision(1) << round_to(p.wheel_r, 1) << "],"
         << "\"tof\":[" << opt_int(p.tof[0]) << "," << opt_int(p.tof[1]) << "," << opt_int(p.tof[2]) << "],"
         << "\"battery_v\":" << std::setprecision(2) << round_to(p.battery_v, 2) << ","
         << "\"wd\":" << p.wd << ","
@@ -287,35 +285,34 @@ static std::string render_camera_jpeg(const TelemetryPkt& pkt) {
 static TelemetryPkt step_nominal(int seq, double t, double local_t, const SimState& st) {
     double cap_dist = st.capture_dist_m;
     double stop_dist = std::max(0.25, cap_dist - 0.04);
-    double scale = st.vmax / 0.85;
     double c = std::fmod(local_t, 18.0);
 
     if (c < 3.0) {
         double pan = 40.0 * std::sin(t * 1.5);
         return make_telemetry(seq, t, "PATROL", false, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
-                              pan, 0.35 * scale, 0.42 * scale, std::nullopt, std::nullopt, std::nullopt);
+                              pan, 30.0, 36.0, std::nullopt, std::nullopt, std::nullopt);
     } else if (c < 5.5) {
         double p = (c - 3.0) / 2.5;
         double dist = 1.95 - 0.45 * p;
         double err_x = 120.0 * (1.0 - p) * std::cos(t * 2.0);
         return make_telemetry(seq, t, "ACQUIRE", true, "YOLO", err_x, 95.0 + 30.0 * p, 0.84, dist,
-                              -err_x * 0.18, 0.58 * scale, 0.52 * scale, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
+                              -err_x * 0.18, 52.0, 46.0, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
     } else if (c < 11.0) {
         double p = (c - 5.5) / 5.5;
         double dist = 1.50 - (1.50 - (cap_dist + 0.15)) * p;
         double err_x = 24.0 * std::sin(t * 1.8) * (1.0 - 0.7 * p);
-        double u = (0.78 - 0.42 * p) * scale;
+        double u = 74.0 - 40.0 * p;
         return make_telemetry(seq, t, "PURSUIT", true, "YOLO", err_x, 125.0 + 65.0 * p, 0.93, dist,
-                              -err_x * 0.25, u + 0.03, u - 0.03, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
+                              -err_x * 0.25, u + 3.0, u - 3.0, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
     } else if (c < 13.5) {
         double p = (c - 11.0) / 2.5;
         double dist = (cap_dist + 0.15) - ((cap_dist + 0.15) - stop_dist) * p;
-        double u = 0.25 * (1.0 - p) * scale;
+        double u = 24.0 * (1.0 - p);
         return make_telemetry(seq, t, "APPROACH", true, "YOLO", 3.0 * (1.0 - p), 195.0, 0.96, dist,
                               0.0, u, u, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
     } else if (c < 14.5) {
         return make_telemetry(seq, t, "ALIGN", true, "YOLO", 0.0, 205.0, 0.98, stop_dist,
-                              0.0, 0.0, 0.0, std::nullopt, static_cast<int>(stop_dist * 1000), std::nullopt, 12.42, 0, 1);
+                              0.0, 8.0, -8.0, std::nullopt, static_cast<int>(stop_dist * 1000), std::nullopt, 12.42, 0, 1);
     } else if (c < 15.5) {
         return make_telemetry(seq, t, "DOCUMENT", true, "YOLO", 0.0, 205.0, 0.99, stop_dist,
                               0.0, 0.0, 0.0, std::nullopt, static_cast<int>(stop_dist * 1000), std::nullopt, 12.42, 0, 2);
@@ -330,20 +327,20 @@ static TelemetryPkt step_kalman(int seq, double t, double local_t) {
     if (c < 3.5) {
         double dist = 1.45 - 0.12 * c;
         return make_telemetry(seq, t, "PURSUIT", true, "YOLO", 18.0 * std::sin(t * 2.0), 140.0, 0.92, dist,
-                              -6.0, 0.62, 0.58, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
+                              -6.0, 62.0, 58.0, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
     } else if (c < 6.0) {
         double p = (c - 3.5) / 2.5;
         return make_telemetry(seq, t, "PURSUIT", false, "KALMAN", -35.0 * p, 145.0, 0.54, 1.03 - 0.10 * p,
-                              12.0 * p, 0.42, 0.46, std::nullopt, std::nullopt, std::nullopt);
+                              12.0 * p, 42.0, 46.0, std::nullopt, std::nullopt, std::nullopt);
     } else if (c < 8.5) {
         double pan = 35.0 * std::sin((c - 6.0) * 3.0);
         return make_telemetry(seq, t, "LOST", false, std::nullopt, std::nullopt, std::nullopt, std::nullopt, std::nullopt,
-                              pan, 0.25, -0.25, std::nullopt, std::nullopt, std::nullopt);
+                              pan, 25.0, -25.0, std::nullopt, std::nullopt, std::nullopt);
     } else {
         double p = (c - 8.5) / 3.5;
         double dist = 1.15 - 0.25 * p;
         return make_telemetry(seq, t, "ACQUIRE", true, "YOLO", 12.0 * (1.0 - p), 165.0, 0.91, dist,
-                              4.0, 0.50, 0.48, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
+                              4.0, 50.0, 48.0, std::nullopt, static_cast<int>(dist * 1000), std::nullopt);
     }
 }
 
@@ -352,13 +349,13 @@ static TelemetryPkt step_obstacle(int seq, double t, double local_t) {
     if (c < 3.5) {
         double dist = 1.30 - 0.10 * c;
         return make_telemetry(seq, t, "PURSUIT", true, "YOLO", 5.0, 150.0, 0.94, dist,
-                              0.0, 0.65, 0.65, 920, static_cast<int>(dist * 1000), 1150);
+                              0.0, 65.0, 65.0, 920, static_cast<int>(dist * 1000), 1150);
     } else if (c < 7.5) {
         return make_telemetry(seq, t, "PURSUIT", true, "YOLO", 5.0, 150.0, 0.94, 0.95,
                               0.0, 0.0, 0.0, 210, 245, 1100);
     } else {
         return make_telemetry(seq, t, "PURSUIT", true, "YOLO", 0.0, 160.0, 0.95, 0.85,
-                              0.0, 0.45, 0.45, 1200, 850, 1350);
+                              0.0, 45.0, 45.0, 1200, 850, 1350);
     }
 }
 
@@ -366,7 +363,7 @@ static std::optional<TelemetryPkt> step_watchdog(int seq, double t, double local
     double c = std::fmod(local_t, 12.0);
     if (c < 3.0) {
         return make_telemetry(seq, t, "PURSUIT", true, "YOLO", 0.0, 150.0, 0.93, 1.10,
-                              0.0, 0.55, 0.55, std::nullopt, 1100, std::nullopt, 12.42, 0);
+                              0.0, 55.0, 55.0, std::nullopt, 1100, std::nullopt, 12.42, 0);
     } else if (c < 5.5) {
         return make_telemetry(seq, t, "PURSUIT", true, "YOLO", 0.0, 150.0, 0.93, 1.10,
                               0.0, 0.0, 0.0, std::nullopt, 1100, std::nullopt, 12.42, 1);
@@ -374,7 +371,7 @@ static std::optional<TelemetryPkt> step_watchdog(int seq, double t, double local
         return std::nullopt; // 3.5s link silence -> triggers LINK_LOST in UI
     } else {
         return make_telemetry(seq, t, "ACQUIRE", true, "YOLO", 4.0, 155.0, 0.90, 1.05,
-                              0.0, 0.35, 0.35, std::nullopt, 1050, std::nullopt, 12.42, 0);
+                              0.0, 35.0, 35.0, std::nullopt, 1050, std::nullopt, 12.42, 0);
     }
 }
 
@@ -426,7 +423,7 @@ int main(int argc, char** argv) {
                             reason = "STOP";
                         }
                     } else if (*type == "TUNE_PARAMS") {
-                        if (auto v = json_get_number(msg->str, "vmax")) g_state.vmax = *v;
+                        if (auto wr = json_get_number(msg->str, "w_ref")) g_state.w_ref = *wr;
                         if (auto d = json_get_number(msg->str, "capture_dist_m")) g_state.capture_dist_m = *d;
                         if (auto ts = json_get_number(msg->str, "capture_time_s")) g_state.capture_time_s = static_cast<int>(*ts);
                         reason = "TUNE_PARAMS";

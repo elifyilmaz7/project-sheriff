@@ -187,13 +187,13 @@ void AppendExtrudedProfileX(
     if (glm::dot(n_zy, mid) < 0.0f) {
       n_zy = -n_zy;
     }
-    const glm::vec3 n = glm::normalize(glm::vec3(0.0f, n_zy.y, n_zy.x));
+    const glm::vec3 edge_normal = glm::normalize(glm::vec3(0.0f, n_zy.y, n_zy.x));
 
     const unsigned int base = static_cast<unsigned int>(verts.size());
-    verts.push_back({{-half_x, p0.y, p0.x}, n, {0.0f, 0.0f}});
-    verts.push_back({{+half_x, p0.y, p0.x}, n, {1.0f, 0.0f}});
-    verts.push_back({{+half_x, p1.y, p1.x}, n, {1.0f, 1.0f}});
-    verts.push_back({{-half_x, p1.y, p1.x}, n, {0.0f, 1.0f}});
+    verts.push_back({{-half_x, p0.y, p0.x}, edge_normal, {0.0f, 0.0f}});
+    verts.push_back({{+half_x, p0.y, p0.x}, edge_normal, {1.0f, 0.0f}});
+    verts.push_back({{+half_x, p1.y, p1.x}, edge_normal, {1.0f, 1.0f}});
+    verts.push_back({{-half_x, p1.y, p1.x}, edge_normal, {0.0f, 1.0f}});
     inds.push_back(base + 0); inds.push_back(base + 1); inds.push_back(base + 2);
     inds.push_back(base + 0); inds.push_back(base + 2); inds.push_back(base + 3);
   }
@@ -779,9 +779,10 @@ void GltfModel::UpdateKinematics(
     bool strobe_red,
     bool strobe_blue,
     bool strobe_active) {
-  auto spin_wheel = [&](WheelRig& rig, double cmd) {
+  auto spin_wheel = [&](WheelRig& rig, double cmd_percent) {
     if (rig.node_idx < 0 || static_cast<std::size_t>(rig.node_idx) >= nodes_.size()) return;
-    rig.angle_rad -= static_cast<float>(cmd) * dt * 10.0f;
+    const float norm = static_cast<float>(cmd_percent / 100.0);
+    rig.angle_rad -= norm * dt * 10.0f;
     nodes_[rig.node_idx].dynamic_local = glm::rotate(glm::mat4(1.0f), rig.angle_rad, rig.local_axle);
   };
 

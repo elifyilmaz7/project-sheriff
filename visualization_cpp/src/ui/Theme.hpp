@@ -4,13 +4,6 @@
 
 namespace sheriff::ui {
 
-enum class PanelRole {
-  Spatial,
-  Telemetry,
-  Control,
-  Events
-};
-
 struct Palette {
   static constexpr ImVec4 kCanvasBg       = ImVec4(0.933f, 0.941f, 0.953f, 1.00f); // #eef0f3
   static constexpr ImVec4 kBarBg          = ImVec4(0.965f, 0.969f, 0.976f, 1.00f); // #f6f7f9
@@ -28,8 +21,6 @@ struct Palette {
   static constexpr ImVec4 kStatusDanger   = ImVec4(0.804f, 0.169f, 0.169f, 1.00f); // #cd2b2b
 };
 
-void ApplyNavyGlassTheme();
-ImVec4 GetRoleColor(PanelRole role);
-void DrawPanelHeaderBanner(PanelRole role, const char* title, const char* role_tag);
+void ApplyLightTheme();
 
 }  // namespace sheriff::ui

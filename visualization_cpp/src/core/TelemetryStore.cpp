@@ -21,10 +21,12 @@ void TelemetryStore::SetActiveSource(TelemetrySource source) {
   history_.clear();
   has_received_any_ = false;
   server_link_lost_ = false;
+  has_server_link_state_ = false;
   server_loss_rate_ = 0.0;
   server_rtt_ms_ = std::nullopt;
   measured_hz_ = 0.0;
   last_phase_.clear();
+  last_watchdog_ = 0;
   connection_error_.clear();
 }
 
@@ -89,9 +91,10 @@ void TelemetryStore::PushPacket(TelemetryPacket pkt, TelemetrySource packet_sour
     last_phase_ = pkt.phase;
   }
 
-  if (pkt.watchdog != 0) {
-    RecordEventLocked(pkt.t, pkt.phase, "WATCHDOG_TRIP", "Vehicle watchdog bit = 1");
+  if (pkt.watchdog != 0 && last_watchdog_ == 0) {
+    RecordEventLocked(pkt.t, pkt.phase, "WATCHDOG_TRIP", "Vehicle watchdog tripped");
   }
+  last_watchdog_ = pkt.watchdog;
 
   history_.push_back(std::move(pkt));
   while (history_.size() > max_history_) {
@@ -119,15 +122,20 @@ void TelemetryStore::NotifyLinkAlive() {
 
 void TelemetryStore::SetServerLinkStatus(bool link_lost, double loss_rate, std::optional<double> rtt_ms) {
   std::lock_guard<std::mutex> lock(mutex_);
+  const bool changed = !has_server_link_state_ || (server_link_lost_ != link_lost);
+  has_server_link_state_ = true;
   server_link_lost_ = link_lost;
   server_loss_rate_ = loss_rate;
   server_rtt_ms_ = rtt_ms;
-  const double current_t = history_.empty() ? 0.0 : history_.back().t;
-  RecordEventLocked(
-      current_t,
-      last_phase_.empty() ? "LINK" : last_phase_,
-      link_lost ? "LINK_LOST" : "LINK_OK",
-      link_lost ? "Server reported LINK_LOST" : "Server reported CONNECTED");
+
+  if (changed) {
+    const double current_t = history_.empty() ? 0.0 : history_.back().t;
+    RecordEventLocked(
+        current_t,
+        last_phase_.empty() ? "LINK" : last_phase_,
+        link_lost ? "LINK_LOST" : "LINK_OK",
+        link_lost ? "Vehicle link lost" : "Vehicle link connected");
+  }
 }
 
 void TelemetryStore::PushExternalEvent(

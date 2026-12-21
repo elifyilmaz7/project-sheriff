@@ -41,7 +41,6 @@ void SimTelemetryGenerator::HandleCommandJson(const std::string& json_payload) {
       const std::string action = j.value("action", "");
       if (action == "START_MISSION") {
         mission_active_ = true;
-        manual_pan_override_ = false;
         std::snprintf(ack_buf, sizeof(ack_buf), "ACK OK (#%d): START_MISSION", cmd_id);
         pending_ack_ = ack_buf;
       } else if (action == "STOP") {
@@ -60,13 +59,6 @@ void SimTelemetryGenerator::HandleCommandJson(const std::string& json_payload) {
         capture_time_s_ = std::clamp(j["capture_time_s"].get<double>(), 1.0, 15.0);
       }
       std::snprintf(ack_buf, sizeof(ack_buf), "ACK OK (#%d): TUNE_PARAMS", cmd_id);
-      pending_ack_ = ack_buf;
-    } else if (msg_type == "SERVO_OVERRIDE") {
-      manual_pan_override_ = j.value("servo_override_en", false);
-      if (j.contains("servo_override_deg") && j["servo_override_deg"].is_number()) {
-        manual_pan_deg_ = std::clamp(j["servo_override_deg"].get<double>(), -75.0, 75.0);
-      }
-      std::snprintf(ack_buf, sizeof(ack_buf), "ACK OK (#%d): SERVO_OVERRIDE", cmd_id);
       pending_ack_ = ack_buf;
     } else if (msg_type == "SIM_STROBE") {
       manual_alert_ = (j.value("al", 0) != 0);
@@ -90,8 +82,6 @@ void SimTelemetryGenerator::RunLoop() {
     double w_ref = 400.0;
     double cap_dist = 0.60;
     double cap_hold = 3.0;
-    double manual_pan = 0.0;
-    bool pan_override = false;
     bool manual_alert = false;
     std::string ack_copy;
 
@@ -101,8 +91,6 @@ void SimTelemetryGenerator::RunLoop() {
       w_ref = w_ref_px_;
       cap_dist = capture_dist_m_;
       cap_hold = capture_time_s_;
-      manual_pan = manual_pan_deg_;
-      pan_override = manual_pan_override_;
       manual_alert = manual_alert_;
       ack_copy = pending_ack_;
     }
@@ -128,7 +116,7 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.visible = false;
       pkt.wheel_l = 0.0;
       pkt.wheel_r = 0.0;
-      pkt.pan_deg = pan_override ? manual_pan : 0.0;
+      pkt.pan_deg = 0.0;
       pkt.heading_err_deg = 0.0;
     } else if (cycle < 3.5) {
       pkt.phase = "PATROL";
@@ -136,7 +124,7 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.visible = false;
       pkt.wheel_l = 28.0;
       pkt.wheel_r = 34.0;
-      pkt.pan_deg = pan_override ? manual_pan : (42.0 * std::sin(t * 1.35));
+      pkt.pan_deg = 42.0 * std::sin(t * 1.35);
       pkt.heading_err_deg = 6.0 * std::sin(t * 0.7);
     } else if (cycle < 6.5) {
       pkt.phase = "ACQUIRE";
@@ -147,7 +135,7 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = err;
       pkt.w_px = std::clamp(0.25 * w_ref + 0.15 * w_ref * u_prog, 30.0, 640.0);
       pkt.conf = 0.78 + 0.10 * u_prog;
-      pkt.pan_deg = pan_override ? manual_pan : std::clamp(-err * 0.20 + 12.0 * std::sin(t * 0.8), -75.0, 75.0);
+      pkt.pan_deg = std::clamp(-err * 0.20 + 12.0 * std::sin(t * 0.8), -75.0, 75.0);
       pkt.heading_err_deg = pkt.pan_deg * 0.65;
       pkt.target_heading_deg = pkt.pan_deg;
       pkt.target_dist_m = acquire_start_dist - (acquire_start_dist - pursuit_start_dist) * u_prog;
@@ -162,7 +150,7 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = err;
       pkt.w_px = std::clamp(0.40 * w_ref + 0.45 * w_ref * u_prog, 40.0, 640.0);
       pkt.conf = 0.88 + 0.08 * u_prog;
-      pkt.pan_deg = pan_override ? manual_pan : std::clamp(22.0 * std::sin(t * 0.65) * (1.0 - 0.75 * u_prog), -75.0, 75.0);
+      pkt.pan_deg = std::clamp(22.0 * std::sin(t * 0.65) * (1.0 - 0.75 * u_prog), -75.0, 75.0);
       pkt.heading_err_deg = pkt.pan_deg * 0.60;
       pkt.target_heading_deg = pkt.pan_deg;
       pkt.target_dist_m = pursuit_start_dist - (pursuit_start_dist - approach_start_dist) * u_prog;
@@ -178,7 +166,7 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = 6.0 * (1.0 - u_prog);
       pkt.w_px = std::clamp(0.85 * w_ref + 0.15 * w_ref * u_prog, 40.0, 640.0);
       pkt.conf = 0.95;
-      pkt.pan_deg = pan_override ? manual_pan : (3.0 * (1.0 - u_prog));
+      pkt.pan_deg = 3.0 * (1.0 - u_prog);
       pkt.heading_err_deg = pkt.pan_deg * 0.5;
       pkt.target_heading_deg = pkt.pan_deg;
       pkt.target_dist_m = approach_start_dist - (approach_start_dist - stop_dist) * u_prog;
@@ -193,7 +181,7 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = 3.0 * (1.0 - u_prog);
       pkt.w_px = std::clamp(w_ref, 40.0, 640.0);
       pkt.conf = 0.97;
-      pkt.pan_deg = pan_override ? manual_pan : (1.5 * (1.0 - u_prog));
+      pkt.pan_deg = 1.5 * (1.0 - u_prog);
       pkt.heading_err_deg = pkt.pan_deg * 0.5;
       pkt.target_heading_deg = pkt.pan_deg;
       pkt.target_dist_m = stop_dist;
@@ -206,7 +194,7 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = 0.0;
       pkt.w_px = std::clamp(w_ref, 40.0, 640.0);
       pkt.conf = 0.98;
-      pkt.pan_deg = pan_override ? manual_pan : 0.0;
+      pkt.pan_deg = 0.0;
       pkt.heading_err_deg = 0.0;
       pkt.target_heading_deg = 0.0;
       pkt.target_dist_m = stop_dist;
@@ -220,7 +208,7 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = 0.0;
       pkt.w_px = std::clamp(w_ref, 40.0, 640.0);
       pkt.conf = 0.99;
-      pkt.pan_deg = pan_override ? manual_pan : 0.0;
+      pkt.pan_deg = 0.0;
       pkt.heading_err_deg = 0.0;
       pkt.target_heading_deg = 0.0;
       pkt.target_dist_m = stop_dist;

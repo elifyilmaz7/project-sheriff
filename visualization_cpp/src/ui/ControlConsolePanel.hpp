@@ -22,7 +22,6 @@ class ControlConsolePanel {
  private:
   void RenderStatusSummary(const core::TelemetrySnapshot& snap);
   void SendParametersCommand(core::TelemetryStore& store);
-  void SendServoOverrideCommand(core::TelemetryStore& store);
   void ResetDefaults();
   std::uint64_t NextCmdId() {
     return next_cmd_id_.fetch_add(1, std::memory_order_relaxed);
@@ -32,10 +31,6 @@ class ControlConsolePanel {
   int w_ref_px_         = 400;
   float capture_dist_m_ = 0.60f;
   int capture_time_s_   = 3;
-
-  // Optional SERVO_OVERRIDE controls
-  bool servo_override_en_  = false;
-  float servo_override_deg_ = 0.0f;
 
   // Local SIM-only test toggle
   bool local_strobe_test_ = false;

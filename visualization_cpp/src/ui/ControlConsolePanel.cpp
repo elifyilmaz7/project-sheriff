@@ -54,18 +54,6 @@ void ControlConsolePanel::SendParametersCommand(core::TelemetryStore& store) {
   store.SendCommand(payload.dump());
 }
 
-void ControlConsolePanel::SendServoOverrideCommand(core::TelemetryStore& store) {
-  nlohmann::json payload = {
-      {"cmd_id", NextCmdId()},
-      {"type", "SERVO_OVERRIDE"},
-      {"servo_override_en", servo_override_en_},
-  };
-  if (servo_override_en_) {
-    payload["servo_override_deg"] = servo_override_deg_;
-  }
-  store.SendCommand(payload.dump());
-}
-
 void ControlConsolePanel::RenderStatusSummary(const core::TelemetrySnapshot& snap) {
   ImGui::TextColored(Palette::kTextSecondary, "Vehicle Status");
   ImGui::Spacing();
@@ -74,7 +62,7 @@ void ControlConsolePanel::RenderStatusSummary(const core::TelemetrySnapshot& sna
       ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
 
   if (ImGui::BeginTable("StatusSummaryTable", 2, kFlags)) {
-    ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 128.0f);
+    ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthFixed, 168.0f);
     ImGui::TableSetupColumn("Val", ImGuiTableColumnFlags_WidthStretch);
 
     auto row_label = [](const char* key) {
@@ -175,12 +163,12 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   ImGui::TextColored(Palette::kTextSecondary, "Mission Control");
   ImGui::Spacing();
 
-  const float half_w = std::max(90.0f, (ImGui::GetContentRegionAvail().x - 8.0f) * 0.5f);
+  const float half_w = std::max(100.0f, (ImGui::GetContentRegionAvail().x - 8.0f) * 0.5f);
 
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.54f, 0.34f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.05f, 0.46f, 0.29f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
-  if (ImGui::Button("Start Mission", ImVec2(half_w, 32.0f))) {
+  if (ImGui::Button("Start Mission", ImVec2(half_w, 38.0f))) {
     nlohmann::json cmd = {
         {"cmd_id", NextCmdId()},
         {"type", "COMMAND"},
@@ -194,7 +182,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.80f, 0.18f, 0.18f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.14f, 0.14f, 1.00f));
   ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.00f, 1.00f, 1.00f, 1.00f));
-  if (ImGui::Button("Stop (Space)", ImVec2(half_w, 32.0f))) {
+  if (ImGui::Button("Stop (Space)", ImVec2(half_w, 38.0f))) {
     SendStopCommand(store);
   }
   ImGui::PopStyleColor(3);
@@ -241,41 +229,22 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   }
 
   ImGui::Spacing();
-  if (ImGui::Button("Apply", ImVec2(88.0f, 26.0f))) {
+  if (ImGui::Button("Apply", ImVec2(104.0f, 34.0f))) {
     SendParametersCommand(store);
   }
   ImGui::SameLine();
-  if (ImGui::Button("Reset", ImVec2(80.0f, 26.0f))) {
+  if (ImGui::Button("Reset", ImVec2(96.0f, 34.0f))) {
     ResetDefaults();
     SendParametersCommand(store);
   }
 
   ImGui::Spacing();
 
-  // Collapsible manual camera pan override (SERVO_OVERRIDE)
-  if (ImGui::CollapsingHeader("Manual Camera Pan")) {
-    if (ImGui::Checkbox("Enable Override", &servo_override_en_)) {
-      SendServoOverrideCommand(store);
-    }
-    ImGui::BeginDisabled(!servo_override_en_);
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::SliderFloat("##servo_deg", &servo_override_deg_, -75.0f, 75.0f, "%.0f deg");
-    if (ImGui::Button("Send Angle", ImVec2(104.0f, 26.0f))) {
-      SendServoOverrideCommand(store);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Center (0)", ImVec2(92.0f, 26.0f))) {
-      servo_override_deg_ = 0.0f;
-      SendServoOverrideCommand(store);
-    }
-    ImGui::EndDisabled();
-  }
-
   // Collapsible simulation / fault-injection tools (hidden by default)
   if (ImGui::CollapsingHeader("Simulation / Test Tools")) {
     const bool is_sim = (snap.source == core::TelemetrySource::Sim);
     ImGui::BeginDisabled(!is_sim);
-    if (ImGui::Button(local_strobe_test_ ? "Sim Strobe: ON" : "Sim Strobe: OFF", ImVec2(146.0f, 26.0f))) {
+    if (ImGui::Button(local_strobe_test_ ? "Sim Strobe: ON" : "Sim Strobe: OFF", ImVec2(180.0f, 34.0f))) {
       local_strobe_test_ = !local_strobe_test_;
       nlohmann::json sim_cmd = {
           {"type", "SIM_STROBE"},
@@ -286,7 +255,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
     ImGui::EndDisabled();
 
     ImGui::SameLine();
-    if (ImGui::Button(snap.drop_remaining_s > 0.0f ? "Link Drop Active..." : "Test Link Drop (10s)", ImVec2(168.0f, 26.0f))) {
+    if (ImGui::Button(snap.drop_remaining_s > 0.0f ? "Link Drop Active..." : "Test Link Drop (10s)", ImVec2(220.0f, 34.0f))) {
       store.TriggerLinkDrop(10.0f);
     }
     if (!is_sim) {

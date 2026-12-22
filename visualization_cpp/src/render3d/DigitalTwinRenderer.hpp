@@ -51,13 +51,13 @@ class DigitalTwinRenderer {
   int fbo_width_ = 0;
   int fbo_height_ = 0;
 
-  // Live Camera PiP OpenGL Texture
+  // Optional Camera Preview OpenGL Texture (off by default)
   net::CameraStreamClient cam_client_;
   GLuint cam_tex_ = 0;
   int cam_tex_w_ = 0;
   int cam_tex_h_ = 0;
   std::vector<std::uint8_t> cam_rgba_scratch_;
-  bool show_cam_pip_ = true;
+  bool show_cam_pip_ = false;
   bool expand_cam_pip_ = false;
   char cam_ws_url_[160] = "ws://localhost:8000/ws/camera";
   core::TelemetrySource last_telemetry_source_ = core::TelemetrySource::Sim;
@@ -102,10 +102,6 @@ class DigitalTwinRenderer {
   glm::mat4 last_vp_{1.0f};
   glm::vec3 last_outlaw_pos_{0.0f, 0.0f, -1.25f};
   bool last_has_target_ = false;
-
-  double rate_ref_t_ = -1.0;
-  double rate_ref_dist_ = 0.0;
-  std::optional<double> dist_rate_mps_ = std::nullopt;
 };
 
 }  // namespace sheriff::render3d

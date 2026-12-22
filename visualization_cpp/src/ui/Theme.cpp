@@ -2,7 +2,7 @@
 
 namespace sheriff::ui {
 
-void ApplyNavyGlassTheme() {
+void ApplyLightTheme() {
   ImGui::StyleColorsLight();
   ImGuiStyle& style = ImGui::GetStyle();
 
@@ -78,26 +78,6 @@ void ApplyNavyGlassTheme() {
   c[ImGuiCol_TableHeaderBg]         = ImVec4(0.933f, 0.941f, 0.953f, 1.00f);
   c[ImGuiCol_TableRowBg]            = ImVec4(1.000f, 1.000f, 1.000f, 1.00f);
   c[ImGuiCol_TableRowBgAlt]         = ImVec4(0.973f, 0.976f, 0.984f, 1.00f);
-}
-
-ImVec4 GetRoleColor(PanelRole role) {
-  switch (role) {
-    case PanelRole::Spatial:
-      return ImVec4(0.114f, 0.373f, 0.839f, 1.00f);
-    case PanelRole::Telemetry:
-      return ImVec4(0.055f, 0.545f, 0.341f, 1.00f);
-    case PanelRole::Control:
-      return ImVec4(0.769f, 0.459f, 0.024f, 1.00f);
-    case PanelRole::Events:
-      return ImVec4(0.345f, 0.376f, 0.431f, 1.00f);
-  }
-  return Palette::kAccentPrimary;
-}
-
-void DrawPanelHeaderBanner(PanelRole role, const char* title, const char* role_tag) {
-  (void)role;
-  (void)title;
-  (void)role_tag;
 }
 
 }  // namespace sheriff::ui

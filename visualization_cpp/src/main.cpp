@@ -12,6 +12,7 @@
 #include "ui/Theme.hpp"
 
 #include <cstdio>
+#include <filesystem>
 
 #ifdef _WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
@@ -19,7 +20,7 @@
 #include <windows.h>
 
 namespace {
-void ApplyWindowsDarkTitleBar(GLFWwindow* window) {
+void ApplyWindowsLightTitleBar(GLFWwindow* window) {
   HWND hwnd = glfwGetWin32Window(window);
   if (!hwnd) return;
 
@@ -64,7 +65,7 @@ int main() {
   glfwSwapInterval(1);
 
 #ifdef _WIN32
-  ApplyWindowsDarkTitleBar(window);
+  ApplyWindowsLightTitleBar(window);
 #endif
 
   IMGUI_CHECKVERSION();
@@ -73,23 +74,19 @@ int main() {
 
   ImGuiIO& io = ImGui::GetIO();
 #ifdef _WIN32
-  if (FILE* f = fopen("C:/Windows/Fonts/segoeui.ttf", "rb")) {
-    fclose(f);
+  if (std::filesystem::exists("C:/Windows/Fonts/segoeui.ttf")) {
     io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 19.0f);
   }
 #else
-  if (FILE* f = fopen("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "rb")) {
-    fclose(f);
+  if (std::filesystem::exists("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")) {
     io.Fonts->AddFontFromFileTTF("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 18.5f);
   }
 #endif
 
   io.IniFilename = nullptr;
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-  io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-  io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
 
-  sheriff::ui::ApplyNavyGlassTheme();
+  sheriff::ui::ApplyLightTheme();
 
   ImGui_ImplGlfw_InitForOpenGL(window, true);
   ImGui_ImplOpenGL3_Init("#version 330");
@@ -108,7 +105,7 @@ int main() {
 
   sim_gen.Start();
 
-  sheriff::ui::DashboardLayout dashboard(window, store, ws_client);
+  sheriff::ui::DashboardLayout dashboard(store, ws_client);
 
   while (!glfwWindowShouldClose(window)) {
     glfwPollEvents();
@@ -131,13 +128,6 @@ int main() {
         1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-
-    if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
-      GLFWwindow* backup_current_context = glfwGetCurrentContext();
-      ImGui::UpdatePlatformWindows();
-      ImGui::RenderPlatformWindowsDefault();
-      glfwMakeContextCurrent(backup_current_context);
-    }
 
     glfwSwapBuffers(window);
   }

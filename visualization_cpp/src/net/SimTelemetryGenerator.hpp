@@ -27,11 +27,9 @@ class SimTelemetryGenerator {
 
   std::mutex state_mutex_;
   bool mission_active_ = true;
-  double u_max_ = 0.85;
+  double w_ref_px_ = 400.0;
   double capture_dist_m_ = 0.60;
   double capture_time_s_ = 3.0;
-  double manual_pan_deg_ = 0.0;
-  bool manual_pan_override_ = false;
   bool manual_alert_ = false;
   std::string pending_ack_ = "Ready";
 };

@@ -64,12 +64,14 @@ class TelemetryStore {
   TelemetrySource active_source_ = TelemetrySource::Sim;
   bool transport_connected_ = true;
   bool server_link_lost_ = false;
+  bool has_server_link_state_ = false;
   double server_loss_rate_ = 0.0;
   std::optional<double> server_rtt_ms_;
   std::string connection_error_;
   std::string last_ack_ = "Ready";
   bool last_ack_ok_ = true;
   std::string last_phase_;
+  int last_watchdog_ = 0;
 
   double measured_hz_ = 0.0;
   std::chrono::steady_clock::time_point last_rx_time_{};

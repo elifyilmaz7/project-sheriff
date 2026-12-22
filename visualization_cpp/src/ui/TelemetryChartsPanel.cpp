@@ -110,116 +110,121 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
   configs_ = {
       PlotCardConfig{
           "wheel_drive_output",
-          "Wheel Drive (uL, uR)",
-          "",
-          "Effort (u)",
-          -0.2,
-          1.1,
-          2,
+          "Drive (%)",
+          "Wheel Drive (%)",
+          "Power (%)",
+          -105.0,
+          105.0,
+          0,
+          true,
           {
               PlotSeriesDesc{
-                  "u_left",
-                  "Left (uL)",
-                  "",
-                  ImVec4(0.376f, 0.647f, 0.980f, 1.00f),
+                  "wheel_l_pct",
+                  "Left",
+                  "%",
+                  ImVec4(0.114f, 0.373f, 0.839f, 1.00f),
                   false,
-                  [](const core::TelemetryPacket& p) -> std::optional<double> { return p.vl; }},
+                  [](const core::TelemetryPacket& p) -> std::optional<double> { return p.wheel_l; }},
               PlotSeriesDesc{
-                  "u_right",
-                  "Right (uR)",
-                  "",
-                  ImVec4(0.180f, 0.765f, 0.533f, 1.00f),
+                  "wheel_r_pct",
+                  "Right",
+                  "%",
+                  ImVec4(0.055f, 0.545f, 0.341f, 1.00f),
                   false,
-                  [](const core::TelemetryPacket& p) -> std::optional<double> { return p.vr; }},
+                  [](const core::TelemetryPacket& p) -> std::optional<double> { return p.wheel_r; }},
           }},
       PlotCardConfig{
           "tof_distances",
+          "ToF (mm)",
           "ToF Obstacle Ranges (mm)",
-          "",
           "Range (mm)",
           0.0,
           2050.0,
           0,
+          true,
           {
               PlotSeriesDesc{
                   "tof_l_mm",
                   "L(-35)",
                   "mm",
-                  ImVec4(0.376f, 0.647f, 0.980f, 1.00f),
+                  ImVec4(0.114f, 0.373f, 0.839f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) { return SafeTofMm(p, 0); }},
               PlotSeriesDesc{
                   "tof_c_mm",
                   "C(0)",
                   "mm",
-                  ImVec4(0.180f, 0.765f, 0.533f, 1.00f),
+                  ImVec4(0.055f, 0.545f, 0.341f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) { return SafeTofMm(p, 1); }},
               PlotSeriesDesc{
                   "tof_r_mm",
                   "R(+35)",
                   "mm",
-                  ImVec4(0.918f, 0.686f, 0.188f, 1.00f),
+                  ImVec4(0.769f, 0.459f, 0.024f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) { return SafeTofMm(p, 2); }},
           }},
       PlotCardConfig{
+          "target_range",
+          "Target Range",
+          "Target Range (m)",
+          "Range (m)",
+          0.0,
+          3.0,
+          2,
+          true,
+          {
+              PlotSeriesDesc{
+                  "target_dist_m",
+                  "Range",
+                  "m",
+                  ImVec4(0.055f, 0.545f, 0.341f, 1.00f),
+                  false,
+                  [](const core::TelemetryPacket& p) -> std::optional<double> { return p.target_dist_m; }},
+          }},
+      PlotCardConfig{
           "lateral_tracking_error",
+          "Tracking Error",
           "Lateral Tracking Error (px)",
-          "",
           "Error (px)",
           -320.0,
           320.0,
           1,
+          false,
           {
               PlotSeriesDesc{
                   "err_x_px",
                   "err_x",
                   "px",
-                  ImVec4(0.918f, 0.686f, 0.188f, 1.00f),
+                  ImVec4(0.769f, 0.459f, 0.024f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) -> std::optional<double> { return p.err_x; }},
           }},
       PlotCardConfig{
           "gimbal_heading_angles",
+          "Pan & Heading",
           "Camera Pan & Heading (deg)",
-          "",
           "Angle (deg)",
           -80.0,
           80.0,
           1,
+          false,
           {
               PlotSeriesDesc{
                   "pan_deg",
                   "Pan",
                   "deg",
-                  ImVec4(0.220f, 0.741f, 0.973f, 1.00f),
+                  ImVec4(0.114f, 0.373f, 0.839f, 1.00f),
                   false,
                   [](const core::TelemetryPacket& p) -> std::optional<double> { return p.pan_deg; }},
               PlotSeriesDesc{
                   "heading_err_deg",
                   "Heading Err",
                   "deg",
-                  ImVec4(0.753f, 0.518f, 0.988f, 0.92f),
+                  ImVec4(0.490f, 0.250f, 0.780f, 0.92f),
                   true,
                   [](const core::TelemetryPacket& p) -> std::optional<double> { return p.heading_err_deg; }},
-          }},
-      PlotCardConfig{
-          "target_range",
-          "Target Range (m)",
-          "",
-          "Range (m)",
-          0.0,
-          3.0,
-          2,
-          {
-              PlotSeriesDesc{
-                  "target_dist_m",
-                  "Range",
-                  "m",
-                  ImVec4(0.180f, 0.765f, 0.533f, 1.00f),
-                  false,
-                  [](const core::TelemetryPacket& p) -> std::optional<double> { return p.target_dist_m; }},
           }},
   };
 }
@@ -227,8 +232,30 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
 void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
   const auto samples = store.GetHistoryCopy();
 
+  // Chart visibility selector bar
+  ImGui::TextColored(Palette::kTextSecondary, "Visible plots:");
+  for (auto& cfg : configs_) {
+    ImGui::SameLine(0.0f, 12.0f);
+    ImGui::Checkbox(cfg.short_label.c_str(), &cfg.visible);
+  }
+
   if (!status_banner_.empty() && ImGui::GetTime() < status_expire_time_) {
+    ImGui::SameLine(0.0f, 16.0f);
     ImGui::TextColored(Palette::kStatusOk, "%s", status_banner_.c_str());
+  }
+
+  ImGui::Separator();
+  ImGui::Spacing();
+
+  std::vector<const PlotCardConfig*> active_cfgs;
+  active_cfgs.reserve(configs_.size());
+  for (const auto& cfg : configs_) {
+    if (cfg.visible) active_cfgs.push_back(&cfg);
+  }
+
+  if (active_cfgs.empty()) {
+    ImGui::TextColored(Palette::kTextSecondary, "Select at least one plot above to display telemetry.");
+    return;
   }
 
   const double last_t = samples.empty() ? 0.0 : samples.back().t;
@@ -236,10 +263,21 @@ void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
   const double t_min = t_max - kWindowSec;
 
   const float avail_h = ImGui::GetContentRegionAvail().y;
-  const float per_card_h = std::max(175.0f, (avail_h - 14.0f) / 3.0f);
+  const int cols = (active_cfgs.size() >= 3) ? 2 : 1;
+  const int rows = static_cast<int>((active_cfgs.size() + static_cast<std::size_t>(cols) - 1) / static_cast<std::size_t>(cols));
+  const float per_card_h = std::max(210.0f, (avail_h - static_cast<float>(rows - 1) * 8.0f) / static_cast<float>(rows));
 
-  for (const auto& cfg : configs_) {
-    RenderPlotCard(cfg, samples, t_min, t_max, per_card_h);
+  if (cols == 1) {
+    for (const auto* cfg : active_cfgs) {
+      RenderPlotCard(*cfg, samples, t_min, t_max, per_card_h);
+    }
+  } else if (ImGui::BeginTable("ChartsGrid", 2, ImGuiTableFlags_SizingStretchSame)) {
+    for (std::size_t i = 0; i < active_cfgs.size(); ++i) {
+      if (i % 2 == 0) ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(static_cast<int>(i % 2));
+      RenderPlotCard(*active_cfgs[i], samples, t_min, t_max, per_card_h);
+    }
+    ImGui::EndTable();
   }
 }
 

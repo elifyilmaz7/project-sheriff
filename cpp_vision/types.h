@@ -33,9 +33,9 @@ struct TrackResult {
 // ── Yapilandirma ────────────────────────────────────────────
 struct Config {
     std::string model_dir  = "best_320_int8_ncnn_model";
-    float conf_threshold   = 0.5f;
-    int   detect_every_n   = 3;
+    float conf_threshold   = 0.60f;
+    int   detect_every_n   = 2;
     int   camera_w         = 640;
     int   camera_h         = 480;
-    int   max_lost_frames  = 10;
+    int   max_lost_frames  = 3;
 };

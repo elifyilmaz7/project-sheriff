@@ -21,7 +21,7 @@ void KalmanTracker::init_matrices() {
         kf_.measurementMatrix.at<float>(i, i) = 1;
 
     kf_.processNoiseCov = cv::Mat::eye(8, 8, CV_32F);
-    float q_pos = 10.f, q_size = 5.f, q_vel = 50.f, q_svel = 5.f;
+    float q_pos = 10.f, q_size = 5.f, q_vel = 50.f, q_svel = 0.f;
     kf_.processNoiseCov.at<float>(0, 0) = q_pos;
     kf_.processNoiseCov.at<float>(1, 1) = q_pos;
     kf_.processNoiseCov.at<float>(2, 2) = q_size;
@@ -42,19 +42,30 @@ void KalmanTracker::update_dt() {
     dt = std::max(0.001f, std::min(dt, 0.5f));
     last_time_ = t;
 
-    for (int i = 0; i < 4; i++)
+    // Sadece merkez (cx, cy) hiz tahmini; boyut (w, h) savrulmasin
+    for (int i = 0; i < 2; i++)
         kf_.transitionMatrix.at<float>(i, i + 4) = dt;
+    kf_.transitionMatrix.at<float>(2, 6) = 0.f;
+    kf_.transitionMatrix.at<float>(3, 7) = 0.f;
 }
 
 bool KalmanTracker::predict(BBox& out) {
     if (!active_) return false;
     update_dt();
 
+    // Kayip karelerde kutu ekranda ucup gitmesin
+    if (lost_count_ > 0) {
+        kf_.statePost.at<float>(4) = 0.f;
+        kf_.statePost.at<float>(5) = 0.f;
+    }
+    kf_.statePost.at<float>(6) = 0.f;
+    kf_.statePost.at<float>(7) = 0.f;
+
     cv::Mat pred = kf_.predict();
-    float cx = pred.at<float>(0);
-    float cy = pred.at<float>(1);
-    float w  = std::max(pred.at<float>(2), 10.f);
-    float h  = std::max(pred.at<float>(3), 10.f);
+    float cx = std::clamp(pred.at<float>(0), 0.f, 640.f);
+    float cy = std::clamp(pred.at<float>(1), 0.f, 480.f);
+    float w  = std::clamp(pred.at<float>(2), 10.f, 640.f);
+    float h  = std::clamp(pred.at<float>(3), 10.f, 480.f);
 
     out = {cx - w/2, cy - h/2, cx + w/2, cy + h/2};
     return true;
@@ -83,6 +94,8 @@ void KalmanTracker::update(const Detection& det) {
 void KalmanTracker::mark_missed() {
     lost_count_++;
     confidence_ *= 0.80f;
+    for (int i = 4; i < 8; i++)
+        kf_.statePost.at<float>(i) = 0.f;
 }
 
 bool KalmanTracker::is_tracking() const {
@@ -91,10 +104,10 @@ bool KalmanTracker::is_tracking() const {
 
 bool KalmanTracker::get_bbox(BBox& out) const {
     if (!active_) return false;
-    float cx = kf_.statePost.at<float>(0);
-    float cy = kf_.statePost.at<float>(1);
-    float w  = std::max(kf_.statePost.at<float>(2), 10.f);
-    float h  = std::max(kf_.statePost.at<float>(3), 10.f);
+    float cx = std::clamp(kf_.statePost.at<float>(0), 0.f, 640.f);
+    float cy = std::clamp(kf_.statePost.at<float>(1), 0.f, 480.f);
+    float w  = std::clamp(kf_.statePost.at<float>(2), 10.f, 640.f);
+    float h  = std::clamp(kf_.statePost.at<float>(3), 10.f, 480.f);
     out = {cx - w/2, cy - h/2, cx + w/2, cy + h/2};
     return true;
 }
@@ -109,7 +122,8 @@ TrackResult KalmanTracker::process(const cv::Mat& frame,
                                     YoloDetector& detector,
                                     const Config& cfg,
                                     int frame_count) {
-    bool run_model = (frame_count % cfg.detect_every_n == 0) || !active_;
+    // Hedef kayipken (lost_count_ > 0) her karede YOLO calistir ki hemen yakalasin veya 3 karede kessin
+    bool run_model = (frame_count % cfg.detect_every_n == 0) || !active_ || (lost_count_ > 0);
     bool detected  = false;
     Detection det{};
     BBox bbox{};
@@ -120,8 +134,8 @@ TrackResult KalmanTracker::process(const cv::Mat& frame,
             update(det);
             detected = true;
         } else {
-            predict(bbox);
             mark_missed();
+            predict(bbox);
         }
     } else {
         predict(bbox);

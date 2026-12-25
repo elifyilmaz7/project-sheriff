@@ -26,6 +26,9 @@ ImVec4 TofColor(int mm) {
 }  // namespace
 
 void ControlConsolePanel::ResetDefaults() {
+  servo_pid_ = {0.45f, 0.02f, 0.08f};
+  steer_pid_ = {0.60f, 0.01f, 0.12f};
+  speed_pid_ = {0.80f, 0.05f, 0.04f};
   w_ref_px_ = 400;
   capture_dist_m_ = 0.60f;
   capture_time_s_ = 3;
@@ -43,10 +46,12 @@ void ControlConsolePanel::SendStopCommand(core::TelemetryStore& store) {
 
 void ControlConsolePanel::SendParametersCommand(core::TelemetryStore& store) {
   s_active_capture_dist_m_.store(capture_dist_m_, std::memory_order_relaxed);
-  // Matches server/validator.cpp -> check_tune_params (only send fields editable in UI)
   nlohmann::json payload = {
       {"cmd_id", NextCmdId()},
       {"type", "TUNE_PARAMS"},
+      {"servo_pid", {servo_pid_[0], servo_pid_[1], servo_pid_[2]}},
+      {"steer_pid", {steer_pid_[0], steer_pid_[1], steer_pid_[2]}},
+      {"speed_pid", {speed_pid_[0], speed_pid_[1], speed_pid_[2]}},
       {"w_ref", static_cast<float>(w_ref_px_)},
       {"capture_dist_m", capture_dist_m_},
       {"capture_time_s", capture_time_s_},
@@ -198,7 +203,7 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   ImGui::Separator();
   ImGui::Spacing();
 
-  // Mission parameters (TUNE_PARAMS)
+  // Mission parameters & PID gains (TUNE_PARAMS)
   ImGui::TextColored(Palette::kTextSecondary, "Mission Parameters");
   ImGui::Spacing();
 
@@ -224,6 +229,50 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
     if (ImGui::InputInt("##cap_time", &capture_time_s_, 0, 0)) {
       capture_time_s_ = std::clamp(capture_time_s_, 1, 15);
     }
+
+    ImGui::EndTable();
+  }
+
+  ImGui::Spacing();
+  ImGui::TextColored(Palette::kTextSecondary, "PID Gains");
+  ImGui::Spacing();
+
+  if (ImGui::BeginTable("PidGrid", 4, ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn("Loop", ImGuiTableColumnFlags_WidthFixed, 92.0f);
+    ImGui::TableSetupColumn("Kp", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Ki", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Kd", ImGuiTableColumnFlags_WidthStretch);
+
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(1);
+    ImGui::TextColored(Palette::kTextSecondary, "Kp");
+    ImGui::TableSetColumnIndex(2);
+    ImGui::TextColored(Palette::kTextSecondary, "Ki");
+    ImGui::TableSetColumnIndex(3);
+    ImGui::TextColored(Palette::kTextSecondary, "Kd");
+
+    auto pid_row = [](const char* label, const char* id_prefix, std::array<float, 3>& gains) {
+      ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(0);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(Palette::kTextSecondary, "%s", label);
+
+      const char* suffixes[3] = {"_kp", "_ki", "_kd"};
+      const float max_vals[3] = {10.0f, 5.0f, 5.0f};
+      for (int i = 0; i < 3; ++i) {
+        ImGui::TableSetColumnIndex(i + 1);
+        ImGui::SetNextItemWidth(-1.0f);
+        char id[32];
+        std::snprintf(id, sizeof(id), "##%s%s", id_prefix, suffixes[i]);
+        if (ImGui::InputFloat(id, &gains[i], 0.0f, 0.0f, "%.3f")) {
+          gains[i] = std::clamp(gains[i], 0.0f, max_vals[i]);
+        }
+      }
+    };
+
+    pid_row("Servo", "servo", servo_pid_);
+    pid_row("Steer", "steer", steer_pid_);
+    pid_row("Speed", "speed", speed_pid_);
 
     ImGui::EndTable();
   }

@@ -34,6 +34,14 @@ void SimTelemetryGenerator::HandleCommandJson(const std::string& json_payload) {
     const std::string msg_type = j.value("type", "");
     const int cmd_id = j.value("cmd_id", 0);
 
+    auto read_pid = [&j](const char* key, std::array<double, 3>& dst) {
+      if (!j.contains(key) || !j[key].is_array() || j[key].size() != 3) return;
+      if (!j[key][0].is_number() || !j[key][1].is_number() || !j[key][2].is_number()) return;
+      dst[0] = std::clamp(j[key][0].get<double>(), 0.0, 10.0);
+      dst[1] = std::clamp(j[key][1].get<double>(), 0.0, 5.0);
+      dst[2] = std::clamp(j[key][2].get<double>(), 0.0, 5.0);
+    };
+
     std::lock_guard<std::mutex> lock(state_mutex_);
     char ack_buf[96];
 
@@ -49,6 +57,9 @@ void SimTelemetryGenerator::HandleCommandJson(const std::string& json_payload) {
         pending_ack_ = ack_buf;
       }
     } else if (msg_type == "TUNE_PARAMS") {
+      read_pid("servo_pid", servo_pid_);
+      read_pid("steer_pid", steer_pid_);
+      read_pid("speed_pid", speed_pid_);
       if (j.contains("w_ref") && j["w_ref"].is_number()) {
         w_ref_px_ = std::clamp(j["w_ref"].get<double>(), 20.0, 640.0);
       }
@@ -79,6 +90,9 @@ void SimTelemetryGenerator::RunLoop() {
     const auto frame_start = std::chrono::steady_clock::now();
 
     bool active = true;
+    std::array<double, 3> servo_pid = {0.45, 0.02, 0.08};
+    std::array<double, 3> steer_pid = {0.60, 0.01, 0.12};
+    std::array<double, 3> speed_pid = {0.80, 0.05, 0.04};
     double w_ref = 400.0;
     double cap_dist = 0.60;
     double cap_hold = 3.0;
@@ -88,12 +102,20 @@ void SimTelemetryGenerator::RunLoop() {
     {
       std::lock_guard<std::mutex> lock(state_mutex_);
       active = mission_active_;
+      servo_pid = servo_pid_;
+      steer_pid = steer_pid_;
+      speed_pid = speed_pid_;
       w_ref = w_ref_px_;
       cap_dist = capture_dist_m_;
       cap_hold = capture_time_s_;
       manual_alert = manual_alert_;
       ack_copy = pending_ack_;
     }
+
+    const double servo_gain = std::clamp(servo_pid[0] / 0.45, 0.0, 2.5);
+    const double servo_damp = std::clamp(1.0 + 0.35 * (0.08 - servo_pid[2]) / 0.08, 0.5, 1.8);
+    const double steer_gain = std::clamp(steer_pid[0] / 0.60, 0.0, 2.5);
+    const double speed_gain = std::clamp(speed_pid[0] / 0.80, 0.0, 2.5);
 
     core::TelemetryPacket pkt;
     pkt.t = t;
@@ -131,31 +153,34 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.lock_state = "KALMAN";
       pkt.visible = true;
       const double u_prog = (cycle - 3.5) / 3.0;
-      const double err = 140.0 * std::exp(-(cycle - 3.5) * 0.70) * std::cos(t * 2.2);
+      const double err = 140.0 * std::exp(-(cycle - 3.5) * 0.70) * std::cos(t * 2.2) * servo_damp;
       pkt.err_x = err;
       pkt.w_px = std::clamp(0.25 * w_ref + 0.15 * w_ref * u_prog, 30.0, 640.0);
       pkt.conf = 0.78 + 0.10 * u_prog;
-      pkt.pan_deg = std::clamp(-err * 0.20 + 12.0 * std::sin(t * 0.8), -75.0, 75.0);
+      pkt.pan_deg = std::clamp((-err * 0.20 + 12.0 * std::sin(t * 0.8)) * servo_gain, -75.0, 75.0);
       pkt.heading_err_deg = pkt.pan_deg * 0.65;
       pkt.target_heading_deg = pkt.pan_deg;
       pkt.target_dist_m = acquire_start_dist - (acquire_start_dist - pursuit_start_dist) * u_prog;
-      pkt.wheel_l = std::clamp(52.0 + pkt.heading_err_deg * 0.35, -100.0, 100.0);
-      pkt.wheel_r = std::clamp(52.0 - pkt.heading_err_deg * 0.35, -100.0, 100.0);
+      const double base_pct = 52.0 * speed_gain;
+      const double turn_pct = pkt.heading_err_deg * 0.35 * steer_gain;
+      pkt.wheel_l = std::clamp(base_pct + turn_pct, -100.0, 100.0);
+      pkt.wheel_r = std::clamp(base_pct - turn_pct, -100.0, 100.0);
     } else if (cycle < 15.0) {
       pkt.phase = "PURSUIT";
       pkt.lock_state = "LOCKED";
       pkt.visible = true;
       const double u_prog = (cycle - 6.5) / 8.5;
-      const double err = (30.0 * std::sin(t * 1.7) + 10.0 * std::cos(t * 3.1)) * (1.0 - 0.55 * u_prog);
+      const double err = (30.0 * std::sin(t * 1.7) + 10.0 * std::cos(t * 3.1)) * (1.0 - 0.55 * u_prog) * servo_damp;
       pkt.err_x = err;
       pkt.w_px = std::clamp(0.40 * w_ref + 0.45 * w_ref * u_prog, 40.0, 640.0);
       pkt.conf = 0.88 + 0.08 * u_prog;
-      pkt.pan_deg = std::clamp(22.0 * std::sin(t * 0.65) * (1.0 - 0.75 * u_prog), -75.0, 75.0);
+      pkt.pan_deg = std::clamp(22.0 * std::sin(t * 0.65) * (1.0 - 0.75 * u_prog) * servo_gain * servo_damp, -75.0, 75.0);
       pkt.heading_err_deg = pkt.pan_deg * 0.60;
       pkt.target_heading_deg = pkt.pan_deg;
       pkt.target_dist_m = pursuit_start_dist - (pursuit_start_dist - approach_start_dist) * u_prog;
-      const double base_pct = std::clamp(76.0 - 42.0 * u_prog, 15.0, 100.0);
-      const double turn_pct = std::clamp(pkt.heading_err_deg * 0.50, -28.0, 28.0);
+      const double base_pct = std::clamp((76.0 - 42.0 * u_prog) * speed_gain, 0.0, 100.0);
+      const double max_turn = std::clamp(28.0 * std::max(0.5, steer_gain), 14.0, 50.0);
+      const double turn_pct = std::clamp(pkt.heading_err_deg * 0.50 * steer_gain, -max_turn, max_turn);
       pkt.wheel_l = std::clamp(base_pct + turn_pct, -100.0, 100.0);
       pkt.wheel_r = std::clamp(base_pct - turn_pct, -100.0, 100.0);
     } else if (cycle < 18.0) {
@@ -166,11 +191,11 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = 6.0 * (1.0 - u_prog);
       pkt.w_px = std::clamp(0.85 * w_ref + 0.15 * w_ref * u_prog, 40.0, 640.0);
       pkt.conf = 0.95;
-      pkt.pan_deg = 3.0 * (1.0 - u_prog);
+      pkt.pan_deg = std::clamp(3.0 * (1.0 - u_prog) * servo_gain, -75.0, 75.0);
       pkt.heading_err_deg = pkt.pan_deg * 0.5;
       pkt.target_heading_deg = pkt.pan_deg;
       pkt.target_dist_m = approach_start_dist - (approach_start_dist - stop_dist) * u_prog;
-      const double decel = 22.0 * (1.0 - u_prog);
+      const double decel = std::clamp(22.0 * (1.0 - u_prog) * speed_gain, 0.0, 100.0);
       pkt.wheel_l = decel;
       pkt.wheel_r = decel;
     } else if (cycle < doc_start) {
@@ -181,12 +206,13 @@ void SimTelemetryGenerator::RunLoop() {
       pkt.err_x = 3.0 * (1.0 - u_prog);
       pkt.w_px = std::clamp(w_ref, 40.0, 640.0);
       pkt.conf = 0.97;
-      pkt.pan_deg = 1.5 * (1.0 - u_prog);
+      pkt.pan_deg = std::clamp(1.5 * (1.0 - u_prog) * servo_gain, -75.0, 75.0);
       pkt.heading_err_deg = pkt.pan_deg * 0.5;
       pkt.target_heading_deg = pkt.pan_deg;
       pkt.target_dist_m = stop_dist;
-      pkt.wheel_l = 8.0 * (1.0 - u_prog);
-      pkt.wheel_r = -8.0 * (1.0 - u_prog);
+      const double turn = std::clamp(8.0 * (1.0 - u_prog) * steer_gain, -40.0, 40.0);
+      pkt.wheel_l = turn;
+      pkt.wheel_r = -turn;
     } else if (cycle < notify_start) {
       pkt.phase = "DOCUMENT";
       pkt.lock_state = "LOCKED";

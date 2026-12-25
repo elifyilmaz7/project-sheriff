@@ -28,6 +28,7 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+#include <array>
 
 #undef min
 #undef max
@@ -82,6 +83,9 @@ struct SimState {
     double w_ref = 400.0;
     double capture_dist_m = 0.60;
     int capture_time_s = 3;
+    std::array<double, 3> servo_pid = {0.45, 0.02, 0.08};
+    std::array<double, 3> steer_pid = {0.60, 0.01, 0.12};
+    std::array<double, 3> speed_pid = {0.80, 0.05, 0.04};
 };
 
 struct TelemetryPkt {
@@ -163,6 +167,9 @@ struct SimDyn {
     double rtt_ms = 23.0;
     double loss_rate = 0.0;
     double stage_t = 0.0;
+    double servo_kp_scale = 1.0;
+    double steer_kp_scale = 1.0;
+    double speed_kp_scale = 1.0;
     bool prev_mission_active = true;
 
     ShowcaseStage sc_stage = ShowcaseStage::Patrol;
@@ -202,7 +209,10 @@ void UpdateChassis(
 void UpdatePanServo(SimDyn& d, double desired_deg, double dt) {
     desired_deg = std::clamp(desired_deg, -75.0, 75.0);
     const double diff = desired_deg - d.pan_deg;
-    const double cmd = (std::abs(diff) < 0.35) ? 0.0 : std::clamp(diff * 5.2, -kServoMaxDegPerSec, kServoMaxDegPerSec);
+    const double cmd = (std::abs(diff) < 0.35)
+        ? 0.0
+        : std::clamp(diff * 5.2 * d.servo_kp_scale, -kServoMaxDegPerSec, kServoMaxDegPerSec);
+    d.pan_deg = std::clamp(d.pan_deg + cmd * dt, -75.0, 75.0);
     d.pan_deg = std::clamp(d.pan_deg + cmd * dt, -75.0, 75.0);
 }
 
@@ -371,6 +381,27 @@ std::optional<std::string> JsonGetString(const std::string& s, const std::string
     return s.substr(q1 + 1, q2 - q1 - 1);
 }
 
+std::optional<std::array<double, 3>> JsonGetArray3(const std::string& s, const std::string& key) {
+    std::string pat = "\"" + key + "\"";
+    auto pos = s.find(pat);
+    if (pos == std::string::npos) return std::nullopt;
+    pos = s.find(':', pos + pat.size());
+    if (pos == std::string::npos) return std::nullopt;
+    size_t lb = s.find_first_not_of(" \t\r\n", pos + 1);
+    if (lb == std::string::npos || s[lb] != '[') return std::nullopt;
+    auto rb = s.find(']', lb + 1);
+    if (rb == std::string::npos) return std::nullopt;
+
+    std::array<double, 3> vals{};
+    std::istringstream iss(s.substr(lb + 1, rb - lb - 1));
+    for (int i = 0; i < 3; ++i) {
+        std::string tok;
+        if (!std::getline(iss, tok, ',')) return std::nullopt;
+        try { vals[i] = std::stod(tok); } catch (...) { return std::nullopt; }
+    }
+    return vals;
+}
+
 std::optional<double> JsonGetNumber(const std::string& s, const std::string& key) {
     std::string pat = "\"" + key + "\"";
     auto pos = s.find(pat);
@@ -502,9 +533,11 @@ double ComputeErrX(SimDyn& d, double dt, double noise_px) {
 
 void StepPursuitControl(SimDyn& d, double base_pct, double target_speed_mps, double sway_dps, double dt) {
     UpdatePanServo(d, d.target_bearing_deg, dt);
-    const double turn_pct = std::clamp(d.target_bearing_deg * 0.95, -32.0, 32.0);
-    UpdateChassis(d, base_pct + turn_pct, base_pct - turn_pct, kNormalMotorSlew, target_speed_mps, sway_dps, dt);
+    const double scaled_base = std::clamp(base_pct * d.speed_kp_scale, 0.0, 100.0);
+    const double turn_pct = std::clamp(d.target_bearing_deg * 0.95 * d.steer_kp_scale, -40.0, 40.0);
+    UpdateChassis(d, scaled_base + turn_pct, scaled_base - turn_pct, kNormalMotorSlew, target_speed_mps, sway_dps, dt);
 }
+
 
 std::optional<TelemetryPkt> StepNominal(
     SimDyn& d, int seq, double t, double dt, const SimState& st) {
@@ -1023,6 +1056,15 @@ int main(int argc, char** argv) {
                         if (auto ts = JsonGetNumber(msg->str, "capture_time_s")) {
                             g_state.capture_time_s = std::clamp(static_cast<int>(std::llround(*ts)), 1, 15);
                         }
+                        auto clamp_pid = [](std::array<double, 3> a) {
+                            a[0] = std::clamp(a[0], 0.0, 10.0);
+                            a[1] = std::clamp(a[1], 0.0, 5.0);
+                            a[2] = std::clamp(a[2], 0.0, 5.0);
+                            return a;
+                        };
+                        if (auto sp = JsonGetArray3(msg->str, "servo_pid")) g_state.servo_pid = clamp_pid(*sp);
+                        if (auto tp = JsonGetArray3(msg->str, "steer_pid")) g_state.steer_pid = clamp_pid(*tp);
+                        if (auto vp = JsonGetArray3(msg->str, "speed_pid")) g_state.speed_pid = clamp_pid(*vp);
                         reason = "TUNE_PARAMS";
                     } else {
                         ok = false;
@@ -1075,6 +1117,9 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(g_mtx);
             st = g_state;
         }
+        dyn.servo_kp_scale = std::clamp(st.servo_pid[0] / 0.45, 0.0, 2.5);
+        dyn.steer_kp_scale = std::clamp(st.steer_pid[0] / 0.60, 0.0, 2.5);
+        dyn.speed_kp_scale = std::clamp(st.speed_pid[0] / 0.80, 0.0, 2.5);
 
         UpdateBattery(dyn, dt);
 

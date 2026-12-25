@@ -2,6 +2,7 @@
 
 #include "core/TelemetryStore.hpp"
 
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -27,6 +28,9 @@ class SimTelemetryGenerator {
 
   std::mutex state_mutex_;
   bool mission_active_ = true;
+  std::array<double, 3> servo_pid_ = {0.45, 0.02, 0.08};
+  std::array<double, 3> steer_pid_ = {0.60, 0.01, 0.12};
+  std::array<double, 3> speed_pid_ = {0.80, 0.05, 0.04};
   double w_ref_px_ = 400.0;
   double capture_dist_m_ = 0.60;
   double capture_time_s_ = 3.0;

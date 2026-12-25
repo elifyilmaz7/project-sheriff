@@ -35,7 +35,7 @@ struct PlotCardConfig {
 class TelemetryChartsPanel {
  public:
   TelemetryChartsPanel();
-  void Render(const core::TelemetryStore& store);
+  void Render(const core::TelemetryStore& store, bool compact = false);
 
  private:
   void RenderPlotCard(
@@ -43,7 +43,8 @@ class TelemetryChartsPanel {
       const std::vector<core::TelemetryPacket>& samples,
       double t_min,
       double t_max,
-      float card_height);
+      float card_height,
+      bool compact);
 
   std::string ExportPlotCsv(
       const PlotCardConfig& cfg,

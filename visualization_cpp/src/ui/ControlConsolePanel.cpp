@@ -237,11 +237,13 @@ void ControlConsolePanel::Render(core::TelemetryStore& store, const core::Teleme
   ImGui::TextColored(Palette::kTextSecondary, "PID Gains");
   ImGui::Spacing();
 
-  if (ImGui::BeginTable("PidGrid", 4, ImGuiTableFlags_SizingStretchProp)) {
+    if (ImGui::BeginTable("PidGrid", 4,
+        ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings)) {
     ImGui::TableSetupColumn("Loop", ImGuiTableColumnFlags_WidthFixed, 92.0f);
-    ImGui::TableSetupColumn("Kp", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Ki", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Kd", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("Kp", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("Ki", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("Kd", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+
 
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(1);

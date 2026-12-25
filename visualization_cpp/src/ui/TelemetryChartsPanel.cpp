@@ -229,18 +229,27 @@ TelemetryChartsPanel::TelemetryChartsPanel() {
   };
 }
 
-void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
+void TelemetryChartsPanel::Render(const core::TelemetryStore& store, bool compact) {
   const auto samples = store.GetHistoryCopy();
 
-  // Chart visibility selector bar
-  ImGui::TextColored(Palette::kTextSecondary, "Visible plots:");
+  // Wrapping chart visibility selector bar
+  const float right_edge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  const float cb_pad = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + 6.0f;
+
+  ImGui::TextColored(Palette::kTextSecondary, compact ? "Plots:" : "Visible plots:");
   for (auto& cfg : configs_) {
-    ImGui::SameLine(0.0f, 12.0f);
+    const float item_w = ImGui::CalcTextSize(cfg.short_label.c_str()).x + cb_pad;
+    if (ImGui::GetItemRectMax().x + 12.0f + item_w < right_edge) {
+      ImGui::SameLine(0.0f, 12.0f);
+    }
     ImGui::Checkbox(cfg.short_label.c_str(), &cfg.visible);
   }
 
   if (!status_banner_.empty() && ImGui::GetTime() < status_expire_time_) {
-    ImGui::SameLine(0.0f, 16.0f);
+    const float banner_w = ImGui::CalcTextSize(status_banner_.c_str()).x;
+    if (!compact && ImGui::GetItemRectMax().x + 16.0f + banner_w < right_edge) {
+      ImGui::SameLine(0.0f, 16.0f);
+    }
     ImGui::TextColored(Palette::kStatusOk, "%s", status_banner_.c_str());
   }
 
@@ -262,20 +271,29 @@ void TelemetryChartsPanel::Render(const core::TelemetryStore& store) {
   const double t_max = std::max(kWindowSec, last_t);
   const double t_min = t_max - kWindowSec;
 
-  const float avail_h = ImGui::GetContentRegionAvail().y;
-  const int cols = (active_cfgs.size() >= 3) ? 2 : 1;
-  const int rows = static_cast<int>((active_cfgs.size() + static_cast<std::size_t>(cols) - 1) / static_cast<std::size_t>(cols));
-  const float per_card_h = std::max(210.0f, (avail_h - static_cast<float>(rows - 1) * 8.0f) / static_cast<float>(rows));
+  const ImVec2 avail = ImGui::GetContentRegionAvail();
+  int cols = 1;
+  if (compact) {
+    cols = (active_cfgs.size() >= 2 && avail.x >= 720.0f) ? 2 : 1;
+  } else {
+    cols = (active_cfgs.size() >= 3) ? 2 : 1;
+  }
+  const int rows = static_cast<int>(
+      (active_cfgs.size() + static_cast<std::size_t>(cols) - 1) / static_cast<std::size_t>(cols));
+  const float min_card_h = compact ? 185.0f : 240.0f;
+  const float per_card_h = std::max(
+      min_card_h,
+      (avail.y - static_cast<float>(rows - 1) * 8.0f) / static_cast<float>(rows));
 
   if (cols == 1) {
     for (const auto* cfg : active_cfgs) {
-      RenderPlotCard(*cfg, samples, t_min, t_max, per_card_h);
+      RenderPlotCard(*cfg, samples, t_min, t_max, per_card_h, compact);
     }
   } else if (ImGui::BeginTable("ChartsGrid", 2, ImGuiTableFlags_SizingStretchSame)) {
     for (std::size_t i = 0; i < active_cfgs.size(); ++i) {
       if (i % 2 == 0) ImGui::TableNextRow();
       ImGui::TableSetColumnIndex(static_cast<int>(i % 2));
-      RenderPlotCard(*active_cfgs[i], samples, t_min, t_max, per_card_h);
+      RenderPlotCard(*active_cfgs[i], samples, t_min, t_max, per_card_h, compact);
     }
     ImGui::EndTable();
   }
@@ -286,19 +304,23 @@ void TelemetryChartsPanel::RenderPlotCard(
     const std::vector<core::TelemetryPacket>& samples,
     double t_min,
     double t_max,
-    float card_height) {
+    float card_height,
+    bool compact) {
   ImGui::PushID(cfg.export_slug.c_str());
   ImGui::PushStyleColor(ImGuiCol_ChildBg, Palette::kSubcardBg);
-  ImGui::BeginChild("PlotCard", ImVec2(0.0f, card_height), true,ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+  ImGui::BeginChild(
+      "PlotCard",
+      ImVec2(0.0f, card_height),
+      true,
+      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
   ImGui::TextUnformatted(cfg.title.c_str());
 
-  const float btn_w = 56.0f;
+  const float btn_w = 68.0f;
+  ImGui::SameLine();
   const float right_x = ImGui::GetWindowWidth() - btn_w - 10.0f;
-  if (right_x > ImGui::GetCursorPosX() + 10.0f) {
-    ImGui::SameLine(right_x);
-  } else {
-    ImGui::SameLine();
+  if (right_x > ImGui::GetCursorPosX() + 8.0f) {
+    ImGui::SetCursorPosX(right_x);
   }
 
   ImGui::BeginDisabled(samples.empty());
@@ -330,7 +352,8 @@ void TelemetryChartsPanel::RenderPlotCard(
   }
 
   std::optional<double> hovered_t = std::nullopt;
-  const float plot_h = std::max(115.0f, ImGui::GetContentRegionAvail().y - 22.0f);
+  const float min_plot_h = compact ? 88.0f : 115.0f;
+  const float plot_h = std::max(min_plot_h, ImGui::GetContentRegionAvail().y - 30.0f);
 
   ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(8.0f, 4.0f));
   ImPlot::PushStyleColor(ImPlotCol_PlotBg,     ImVec4(0.992f, 0.994f, 0.998f, 1.00f));
@@ -415,11 +438,11 @@ void TelemetryChartsPanel::RenderPlotCard(
   }
 
   if (active_pkt) {
-    ImGui::TextColored(Palette::kTextSecondary, "t=%.2fs", active_pkt->t);
+    ImGui::TextColored(Palette::kTextSecondary, compact ? "%.1fs" : "t=%.2fs", active_pkt->t);
     for (const auto& s : cfg.series) {
-      ImGui::SameLine();
-      ImGui::TextColored(Palette::kTextSecondary, " | %s:", s.label.c_str());
-      ImGui::SameLine();
+      ImGui::SameLine(0.0f, compact ? 6.0f : 4.0f);
+      ImGui::TextColored(Palette::kTextSecondary, compact ? "%s:" : "| %s:", s.label.c_str());
+      ImGui::SameLine(0.0f, compact ? 2.0f : 4.0f);
       const auto val = s.accessor(*active_pkt);
       if (val.has_value() && std::isfinite(*val)) {
         char fmt_buf[64];

@@ -47,7 +47,7 @@ struct TelemetryPacket {
   double battery_v = 12.45;
   int watchdog = 0;
   int capture_count_s = 0;
-  std::string ack = "Ready";
+  std::string ack;
 };
 
 struct FsmEvent {

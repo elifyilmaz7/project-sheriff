@@ -173,7 +173,7 @@ public:
         cfsetospeed(&tty, B115200);
         tty.c_cflag = (tty.c_cflag & ~CSIZE) | CS8;
         tty.c_cflag |= (CLOCAL | CREAD);
-        tty.c_cflag &= ~(PARENB | CSTOPB | CRTSCTS);
+        tty.c_cflag &= ~(PARENB | CSTOPB | CRTSCTS | HUPCL);
         tty.c_cc[VMIN] = 0;
         tty.c_cc[VTIME] = 0;
 

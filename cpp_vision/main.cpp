@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
     }
 
     control::SheriffController controller(ctrl_cfg);
-    control::Esp32Serial esp32(ctrl_cfg.hw_max_wheel_cmd);
+    control::Esp32Serial esp32(ctrl_cfg.hw_max_wheel_cmd, ctrl_cfg.swap_wheels);
     if (!opt.dry_run) {
         if (!esp32.open(opt.port, &err)) {
             std::cerr << "ESP32 seri port acilamadi: " << err
@@ -231,7 +231,8 @@ int main(int argc, char** argv) {
 
     std::cout << "SHERIFF Control basladi | Stage " << controller.stage()
               << " | max_wheel_pct=" << ctrl_cfg.max_wheel_pct
-              << "% | pan_sign=" << ctrl_cfg.pan_sign << "\n";
+              << "% | pan_sign=" << ctrl_cfg.pan_sign
+              << " | swap_wheels=" << (ctrl_cfg.swap_wheels ? 1 : 0) << "\n";
 
     std::unique_ptr<ServerBridge> server;
     if (!opt.server_url.empty()) {

@@ -34,9 +34,12 @@ inline double hw_wheel_to_pct(double hw_val, double max_hw = 100.0) {
 }
 
 // Always writes all 5 command fields so sheriff_son.ino never keeps stale vl/vr/al/estop values.
-inline std::string format_esp32_command(const ControlOutput& out, double max_hw = 100.0) {
-    double vl = pct_to_hw_wheel(out.wheel_l_pct, max_hw);
-    double vr = pct_to_hw_wheel(out.wheel_r_pct, max_hw);
+inline std::string format_esp32_command(const ControlOutput& out, double max_hw = 100.0,
+                                        bool swap_wheels = false) {
+    double cmd_l = swap_wheels ? out.wheel_r_pct : out.wheel_l_pct;
+    double cmd_r = swap_wheels ? out.wheel_l_pct : out.wheel_r_pct;
+    double vl = pct_to_hw_wheel(cmd_l, max_hw);
+    double vr = pct_to_hw_wheel(cmd_r, max_hw);
     double pan = std::clamp(out.hw_pan_deg, -75.0, 75.0);
     if (std::abs(vl) < 1e-4) vl = 0.0;
     if (std::abs(vr) < 1e-4) vr = 0.0;
@@ -116,7 +119,8 @@ inline bool extract_tof_array(const std::string& line,
 // Parses one JSON telemetry line from sheriff_son.ino:
 //   {"vl":35.0,"vr":35.0,"m4":[...],"pan":12.0,"tof":[null,850,1200],"vbat":11.8,"wd":0,"ts":12345}
 // Maps: vl/vr -> wheel_*_pct, pan -> pan_deg, vbat -> battery_v, ts -> timestamp_ms.
-inline bool parse_esp32_telemetry(const std::string& line, HwTelemetry& out, double max_hw = 100.0) {
+inline bool parse_esp32_telemetry(const std::string& line, HwTelemetry& out, double max_hw = 100.0,
+                                  bool swap_wheels = false) {
     std::string trimmed = detail::trim_copy(line);
     if (trimmed.size() < 2 || trimmed.front() != '{' || trimmed.back() != '}') {
         return false;
@@ -135,8 +139,10 @@ inline bool parse_esp32_telemetry(const std::string& line, HwTelemetry& out, dou
     }
 
     parsed.battery_v = vbat;
-    parsed.wheel_l_pct = hw_wheel_to_pct(vl, max_hw);
-    parsed.wheel_r_pct = hw_wheel_to_pct(vr, max_hw);
+    double wl = hw_wheel_to_pct(vl, max_hw);
+    double wr = hw_wheel_to_pct(vr, max_hw);
+    parsed.wheel_l_pct = swap_wheels ? wr : wl;
+    parsed.wheel_r_pct = swap_wheels ? wl : wr;
 
     double pan = 0.0, wd = 0.0, ts = 0.0;
     if (serial_detail::extract_number(trimmed, "pan", pan)) parsed.pan_deg = pan;
@@ -155,7 +161,8 @@ class Esp32Serial {
 public:
     using Clock = std::chrono::steady_clock;
 
-    explicit Esp32Serial(double max_hw_wheel = 100.0) : max_hw_wheel_(max_hw_wheel) {}
+    explicit Esp32Serial(double max_hw_wheel = 100.0, bool swap_wheels = false)
+        : max_hw_wheel_(max_hw_wheel), swap_wheels_(swap_wheels) {}
 
     ~Esp32Serial() { close(); }
 
@@ -174,7 +181,7 @@ public:
 
     bool ingest_telemetry_line(const std::string& line, HwTelemetry& latest,
                                Clock::time_point now = Clock::now()) {
-        if (parse_esp32_telemetry(line, latest, max_hw_wheel_)) {
+        if (parse_esp32_telemetry(line, latest, max_hw_wheel_, swap_wheels_)) {
             has_rx_ = true;
             last_rx_time_ = now;
             return true;
@@ -239,7 +246,7 @@ public:
     }
 
     bool send_command(const ControlOutput& out) {
-        return write_raw(format_esp32_command(out, max_hw_wheel_));
+        return write_raw(format_esp32_command(out, max_hw_wheel_, swap_wheels_));
     }
 
     void send_estop() {
@@ -408,6 +415,7 @@ private:
     }
 
     double max_hw_wheel_ = 100.0;
+    bool swap_wheels_ = false;
     int fd_ = -1;
     std::string rx_buf_;
     bool has_rx_ = false;

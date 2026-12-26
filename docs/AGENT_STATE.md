@@ -6,12 +6,13 @@ Bu dosya tüm bitirme fazları boyunca kalıcı hafıza defteri olarak tutulur v
 
 ## 1. Aktif Branch ve Commit Özeti
 
-- **Aktif Branch:** `integration/final` (yerel; `git push` henüz atılmadı)
+- **Aktif Branch:** `integration/final` (`origin/integration/final` ile senkron; `main` değiştirilmedi)
 - **Birleştirme Geçmişi (`main` `02f4638` tabanı üzerine `--no-ff`, 0 çakışma):**
   - `d64ae62` — `Merge origin/hardware/cleanup-and-fixes into integration/final` (`bd79bcd`)
   - `0bab6bb` — `Merge origin/control-integration into integration/final` (`2d5d5d3`)
   - `bd06e91` — `Merge origin/fix/ui-ack into integration/final` (`5dbe576`)
-  - *(Bu faz commit'i)* — Faz 1 entegrasyon, protokol senkronu, güvenlik/Kalman/macOS onarımları ve Pi başlatıcı betiği.
+  - `8f91564` — Faz 1 entegrasyon, protokol senkronu, güvenlik/Kalman/macOS onarımları ve Pi başlatıcı betiği.
+  - *(Güncel saha yaması)* — `swap_wheels = true` (SHERIFF L298N L/R motor kanalı takası, ESP32 yeniden flaşlamadan).
 - **Not:** `main` (`02f4638`) ve uzak dallar değiştirilmedi.
 
 ---
@@ -45,6 +46,11 @@ Bu dosya tüm bitirme fazları boyunca kalıcı hafıza defteri olarak tutulur v
   - `docs/AGENT_STATE.md` — Faz 1 sonuçları, iç turda yakalanan hatalar ve derleme/test kanıtları işlendi.
 - *(Dokunulmayan korunan alan: `control/cpp_model_training/best_320_int8_ncnn_model`)*
 
+### Faz 1.1 — Saha Yaması: SHERIFF L/R Motor Kanal Takası (`swap_wheels`)
+- `control/include/control_config.h`, `control/config/control_tuning.cfg` — `swap_wheels = true` eklendi (SHERIFF fiziksel L298N sağ/sol kanal bağlantısı, `outlaw.ino` `INVERT_STEER = true` ile eşdeğer).
+- `control/include/esp32_serial.h`, `cpp_vision/main.cpp` — ESP32 seri sınırında simetrik TX (`vl ↔ vr`) ve RX geri-takas (`wheel_l_pct ↔ wheel_r_pct`) eklendi; mantıksal kontrol/GCS yönü bozulmadı.
+- `control/tests/test_control_units.cpp` — `swap_wheels` varsayılan, config yükleme ve TX/RX round-trip testleri eklendi (1421/1421 geçti).
+
 ---
 
 ## 3. Sahada Doğrulanmış Gerçek Değerler (ASLA BOZULMAYACAKLAR)
@@ -64,6 +70,7 @@ Bu dosya tüm bitirme fazları boyunca kalıcı hafıza defteri olarak tutulur v
    - `w_ref_px = 190.0`
    - `max_wheel_pct = 35.0`
    - `hw_max_wheel_cmd = 100.0`
+   - `swap_wheels = true` (SHERIFF L298N L/R fiziksel bağlantı takası — saha testinde doğrulandı)
 4. **Görüntü İşleme & Kalman (`cpp_vision/kalman_tracker.cpp`, `cpp_vision/types.h`):**
    - Kalman boyut hızları (`vw`, `vh`) sıfır (`q_svel = 0.f`, `transitionMatrix(2,6)=0`, `(3,7)=0`, `statePost[6..7]=0`, kayıp karede `statePost[4..5]=0`).
    - `max_lost_frames = 3`

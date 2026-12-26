@@ -79,6 +79,7 @@ struct ControlConfig {
     // ESP32 hardware contract
     double low_battery_v = 10.2;
     double hw_max_wheel_cmd = 100.0;        // hardware/firmware/sheriff_son/sheriff_son.ino MAX_WHEEL_PCT = 100.0
+    bool swap_wheels = true;                // swap L/R motor channels on ESP32 link (physical L298N wiring)
 };
 
 namespace detail {
@@ -187,6 +188,12 @@ inline bool load_control_config(const std::string& path, ControlConfig& cfg, std
             else if (key == "search_turn_pct") parsed.search_turn_pct = std::clamp(std::stod(val), 0.0, 50.0);
             else if (key == "low_battery_v") parsed.low_battery_v = std::stod(val);
             else if (key == "hw_max_wheel_cmd") parsed.hw_max_wheel_cmd = std::max(0.1, std::stod(val));
+            else if (key == "swap_wheels") {
+                if (!detail::parse_bool(val, parsed.swap_wheels)) {
+                    if (err) *err = "line " + std::to_string(line_no) + ": invalid bool for " + key;
+                    return false;
+                }
+            }
             else {
                 if (err) *err = "line " + std::to_string(line_no) + ": unknown key '" + key + "'";
                 return false;

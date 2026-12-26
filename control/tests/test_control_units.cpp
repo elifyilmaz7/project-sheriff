@@ -107,10 +107,12 @@ void test_config_safe_defaults() {
     EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
     EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
     EXPECT(near(cfg.low_battery_v, 10.2, 1e-9));
+    EXPECT(cfg.swap_wheels == true);
 }
 
 void test_config_loader() {
     control::ControlConfig cfg;
+    cfg.swap_wheels = false;  // verify file explicitly sets swap_wheels = true
     std::string err;
     const char* candidates[] = {
         "control/config/control_tuning.cfg",
@@ -136,6 +138,7 @@ void test_config_loader() {
     EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
     EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
     EXPECT(near(cfg.low_battery_v, 10.2, 1e-9));
+    EXPECT(cfg.swap_wheels == true);
 
     // Atomic config loading: a syntax error mid-file must leave cfg unmodified.
     control::ControlConfig before;
@@ -430,6 +433,28 @@ void test_esp32_serial_protocol_bridge() {
     EXPECT(!live_hw.tof_right_mm.has_value());
     EXPECT(live_hw.wheel_l_pct == 0.0 && live_hw.wheel_r_pct == 0.0);
     EXPECT(!live_hw.watchdog_tripped);
+
+    // swap_wheels = true swaps logical L/R into ESP32 vl/vr and maps telemetry back to logical sides.
+    std::string swapped_json = control::format_esp32_command(cmd, 100.0, true);
+    EXPECT(swapped_json.find("\"vl\":-20.000") != std::string::npos);
+    EXPECT(swapped_json.find("\"vr\":50.000") != std::string::npos);
+    EXPECT(swapped_json.find("\"pan\":-15.0") != std::string::npos);
+
+    control::HwTelemetry hw_swapped;
+    EXPECT(control::parse_esp32_telemetry(line, hw_swapped, 100.0, true));
+    EXPECT(hw_swapped.valid);
+    EXPECT(near(hw_swapped.wheel_l_pct, -20.0, 0.1));
+    EXPECT(near(hw_swapped.wheel_r_pct, 50.0, 0.1));
+
+    control::Esp32Serial swapped_serial(100.0, true);
+    control::HwTelemetry roundtrip_hw;
+    std::string esp_echo =
+        "{\"vl\":-20.0,\"vr\":50.0,\"m4\":[-20.0,-20.0,50.0,50.0],"
+        "\"pan\":-15.0,\"tof\":[null,620,1400],\"vbat\":11.85,\"wd\":0,\"ts\":4201}";
+    EXPECT(swapped_serial.ingest_telemetry_line(esp_echo, roundtrip_hw, t0));
+    EXPECT(roundtrip_hw.valid);
+    EXPECT(near(roundtrip_hw.wheel_l_pct, 50.0, 0.1));
+    EXPECT(near(roundtrip_hw.wheel_r_pct, -20.0, 0.1));
 }
 
 }  // namespace

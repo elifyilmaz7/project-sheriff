@@ -79,7 +79,7 @@ struct ControlConfig {
     // ESP32 hardware contract
     double low_battery_v = 10.2;
     double hw_max_wheel_cmd = 100.0;        // hardware/firmware/sheriff_son/sheriff_son.ino MAX_WHEEL_PCT = 100.0
-    bool swap_wheels = true;                // swap L/R motor channels on ESP32 link (physical L298N wiring)
+    bool swap_wheels = false;               // set true only if L/R motor channels are physically swapped on L298N
 };
 
 namespace detail {

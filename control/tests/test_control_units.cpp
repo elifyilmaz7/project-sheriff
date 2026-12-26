@@ -107,12 +107,12 @@ void test_config_safe_defaults() {
     EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
     EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
     EXPECT(near(cfg.low_battery_v, 10.2, 1e-9));
-    EXPECT(cfg.swap_wheels == true);
+    EXPECT(!cfg.swap_wheels);
 }
 
 void test_config_loader() {
     control::ControlConfig cfg;
-    cfg.swap_wheels = false;  // verify file explicitly sets swap_wheels = true
+    cfg.swap_wheels = true;  // verify file explicitly sets swap_wheels = false
     std::string err;
     const char* candidates[] = {
         "control/config/control_tuning.cfg",
@@ -138,7 +138,7 @@ void test_config_loader() {
     EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
     EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
     EXPECT(near(cfg.low_battery_v, 10.2, 1e-9));
-    EXPECT(cfg.swap_wheels == true);
+    EXPECT(!cfg.swap_wheels);
 
     // Atomic config loading: a syntax error mid-file must leave cfg unmodified.
     control::ControlConfig before;

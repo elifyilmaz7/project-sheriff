@@ -632,9 +632,10 @@ void VehicleLink::cache_ack(long long cmd_id, const json& cmd, const json& ack) 
     if (it != ack_cache_map_.end()) {
         it->second->cmd = cmd;
         it->second->ack = ack;
+        it->second->executed_at = std::chrono::steady_clock::now();
         ack_cache_list_.splice(ack_cache_list_.end(), ack_cache_list_, it->second);
     } else {
-        ack_cache_list_.push_back(AckCacheEntry{cmd_id, cmd, ack});
+        ack_cache_list_.push_back(AckCacheEntry{cmd_id, cmd, ack, std::chrono::steady_clock::now()});
         ack_cache_map_[cmd_id] = std::prev(ack_cache_list_.end());
         while (ack_cache_list_.size() > MAX_ACK_CACHE) {
             ack_cache_map_.erase(ack_cache_list_.front().cmd_id);
@@ -644,6 +645,8 @@ void VehicleLink::cache_ack(long long cmd_id, const json& cmd, const json& ack) 
 }
 
 void VehicleLink::handle_incoming(const std::string& raw, const std::function<void(const json&)>& send_fn) {
+    last_rx_ms_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count());
     json data = json::parse(raw, nullptr, false);
     if (data.is_discarded()) {
         log_msg("WARN", "Dropped invalid JSON from server");
@@ -674,11 +677,14 @@ void VehicleLink::handle_incoming(const std::string& raw, const std::function<vo
     long long cmd_id = cmd.at("cmd_id").get<long long>();
 
     // 3. Duplicate-safe handling (critical for repeated STOP every 250 ms)
-    // Only the same command with the same cmd_id is treated as a duplicate
+    // Only the same command with the same cmd_id within DUPLICATE_WINDOW_S is a duplicate.
+    // A restarted UI counts from 1 again, so an old cmd_id must not hide a new STOP.
     {
         std::lock_guard<std::mutex> lock(ack_cache_mutex_);
         auto it = ack_cache_map_.find(cmd_id);
-        if (it != ack_cache_map_.end() && it->second->cmd == cmd) {
+        const auto now = std::chrono::steady_clock::now();
+        if (it != ack_cache_map_.end() && it->second->cmd == cmd &&
+            std::chrono::duration<double>(now - it->second->executed_at).count() < DUPLICATE_WINDOW_S) {
             json cached_ack = it->second->ack;
             send_fn(cached_ack);
             return;
@@ -849,6 +855,14 @@ void VehicleLink::run() {
         sleep_while(backoff, [&] { return running_.load(); });
         backoff = std::min(backoff * 2.0, BACKOFF_MAX_S);
     }
+}
+
+double VehicleLink::seconds_since_rx() const {
+    long long last = last_rx_ms_.load();
+    if (last < 0) return 1e9;
+    long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count();
+    return static_cast<double>(now - last) / 1000.0;
 }
 
 void VehicleLink::stop() {

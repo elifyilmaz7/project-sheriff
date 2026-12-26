@@ -23,15 +23,15 @@ struct ControlConfig {
     double max_dt_s = 0.15;
 
     // Stage 1 / 4 / 5: Camera pan PID (pixel error -> deg/s)
-    double cam_kp = 0.45;
-    double cam_ki = 0.08;
-    double cam_kd = 0.02;
+    double cam_kp = 0.18;
+    double cam_ki = 0.0;
+    double cam_kd = 0.0;
     double cam_i_limit = 200.0;
     double cam_d_alpha = 0.30;
     double pan_limit_deg = 75.0;
-    double pan_deadband_px = 12.0;
-    double pan_max_rate_deg_s = 120.0;
-    int pan_sign = 1;            // +1 normal (+ = right), -1 if servo is mounted inverted
+    double pan_deadband_px = 18.0;
+    double pan_max_rate_deg_s = 75.0;
+    int pan_sign = -1;           // +1 normal (+ = right), -1 if servo is mounted inverted
     double pan_trim_deg = 0.0;   // mechanical zero offset
 
     // Stage 2..5: Heading PID (deg -> differential wheel %)
@@ -48,8 +48,8 @@ struct ControlConfig {
     double speed_kd = 0.0;
     double speed_i_limit = 50.0;
     double speed_d_alpha = 0.30;
-    double w_ref_px = 320.0;          // target bbox width around 0.60 m (calibrate on real camera)
-    double max_wheel_pct = 45.0;      // safety cap for field tuning (raise toward 100 when stable)
+    double w_ref_px = 190.0;          // target bbox width around 0.60 m (field-verified on Pi 4 camera)
+    double max_wheel_pct = 35.0;      // safety cap for field tuning (raise toward 100 when stable)
     double wheel_slew_pct_s = 220.0;  // max wheel % change per second (0 = unlimited)
     double turn_slow_deg = 35.0;      // reduce forward speed when heading error grows
     double turn_min_factor = 0.30;
@@ -78,7 +78,7 @@ struct ControlConfig {
 
     // ESP32 hardware contract
     double low_battery_v = 10.2;
-    double hw_max_wheel_cmd = 1.5;          // sheriff_son.ino MAX_WHEEL_CMD
+    double hw_max_wheel_cmd = 100.0;        // hardware/firmware/sheriff_son/sheriff_son.ino MAX_WHEEL_PCT = 100.0
 };
 
 namespace detail {
@@ -112,6 +112,7 @@ inline bool load_control_config(const std::string& path, ControlConfig& cfg, std
         return false;
     }
 
+    ControlConfig parsed = cfg;
     std::string line;
     int line_no = 0;
     while (std::getline(in, line)) {
@@ -131,61 +132,61 @@ inline bool load_control_config(const std::string& path, ControlConfig& cfg, std
         std::string val = detail::trim_copy(line.substr(eq + 1));
 
         try {
-            if (key == "stage") cfg.stage = std::clamp(std::stoi(val), 1, 5);
-            else if (key == "camera_hfov_deg") cfg.camera_hfov_deg = std::stod(val);
-            else if (key == "min_dt_s") cfg.min_dt_s = std::stod(val);
-            else if (key == "max_dt_s") cfg.max_dt_s = std::stod(val);
-            else if (key == "cam_kp") cfg.cam_kp = std::stod(val);
-            else if (key == "cam_ki") cfg.cam_ki = std::stod(val);
-            else if (key == "cam_kd") cfg.cam_kd = std::stod(val);
-            else if (key == "cam_i_limit") cfg.cam_i_limit = std::stod(val);
-            else if (key == "cam_d_alpha") cfg.cam_d_alpha = std::stod(val);
-            else if (key == "pan_limit_deg") cfg.pan_limit_deg = std::stod(val);
-            else if (key == "pan_deadband_px") cfg.pan_deadband_px = std::stod(val);
-            else if (key == "pan_max_rate_deg_s") cfg.pan_max_rate_deg_s = std::stod(val);
-            else if (key == "pan_sign") cfg.pan_sign = (std::stoi(val) < 0) ? -1 : 1;
-            else if (key == "pan_trim_deg") cfg.pan_trim_deg = std::stod(val);
-            else if (key == "heading_kp") cfg.heading_kp = std::stod(val);
-            else if (key == "heading_ki") cfg.heading_ki = std::stod(val);
-            else if (key == "heading_kd") cfg.heading_kd = std::stod(val);
-            else if (key == "heading_i_limit") cfg.heading_i_limit = std::stod(val);
-            else if (key == "heading_d_alpha") cfg.heading_d_alpha = std::stod(val);
-            else if (key == "heading_deadband_deg") cfg.heading_deadband_deg = std::stod(val);
-            else if (key == "speed_kp") cfg.speed_kp = std::stod(val);
-            else if (key == "speed_ki") cfg.speed_ki = std::stod(val);
-            else if (key == "speed_kd") cfg.speed_kd = std::stod(val);
-            else if (key == "speed_i_limit") cfg.speed_i_limit = std::stod(val);
-            else if (key == "speed_d_alpha") cfg.speed_d_alpha = std::stod(val);
-            else if (key == "w_ref_px") cfg.w_ref_px = std::stod(val);
-            else if (key == "max_wheel_pct") cfg.max_wheel_pct = std::clamp(std::stod(val), 0.0, 100.0);
-            else if (key == "wheel_slew_pct_s") cfg.wheel_slew_pct_s = std::max(0.0, std::stod(val));
-            else if (key == "turn_slow_deg") cfg.turn_slow_deg = std::max(1.0, std::stod(val));
-            else if (key == "turn_min_factor") cfg.turn_min_factor = std::clamp(std::stod(val), 0.0, 1.0);
-            else if (key == "kalman_speed_factor") cfg.kalman_speed_factor = std::clamp(std::stod(val), 0.0, 1.0);
-            else if (key == "tof_safe_mm") cfg.tof_safe_mm = std::stod(val);
-            else if (key == "tof_slow_mm") cfg.tof_slow_mm = std::stod(val);
-            else if (key == "tof_stop_mm") cfg.tof_stop_mm = std::stod(val);
-            else if (key == "tof_min_mm") cfg.tof_min_mm = std::stod(val);
-            else if (key == "obstacle_strength") cfg.obstacle_strength = std::stod(val);
-            else if (key == "obstacle_max_push") cfg.obstacle_max_push = std::stod(val);
-            else if (key == "obstacle_gain") cfg.obstacle_gain = std::stod(val);
+            if (key == "stage") parsed.stage = std::clamp(std::stoi(val), 1, 5);
+            else if (key == "camera_hfov_deg") parsed.camera_hfov_deg = std::stod(val);
+            else if (key == "min_dt_s") parsed.min_dt_s = std::stod(val);
+            else if (key == "max_dt_s") parsed.max_dt_s = std::stod(val);
+            else if (key == "cam_kp") parsed.cam_kp = std::stod(val);
+            else if (key == "cam_ki") parsed.cam_ki = std::stod(val);
+            else if (key == "cam_kd") parsed.cam_kd = std::stod(val);
+            else if (key == "cam_i_limit") parsed.cam_i_limit = std::stod(val);
+            else if (key == "cam_d_alpha") parsed.cam_d_alpha = std::stod(val);
+            else if (key == "pan_limit_deg") parsed.pan_limit_deg = std::stod(val);
+            else if (key == "pan_deadband_px") parsed.pan_deadband_px = std::stod(val);
+            else if (key == "pan_max_rate_deg_s") parsed.pan_max_rate_deg_s = std::stod(val);
+            else if (key == "pan_sign") parsed.pan_sign = (std::stoi(val) < 0) ? -1 : 1;
+            else if (key == "pan_trim_deg") parsed.pan_trim_deg = std::stod(val);
+            else if (key == "heading_kp") parsed.heading_kp = std::stod(val);
+            else if (key == "heading_ki") parsed.heading_ki = std::stod(val);
+            else if (key == "heading_kd") parsed.heading_kd = std::stod(val);
+            else if (key == "heading_i_limit") parsed.heading_i_limit = std::stod(val);
+            else if (key == "heading_d_alpha") parsed.heading_d_alpha = std::stod(val);
+            else if (key == "heading_deadband_deg") parsed.heading_deadband_deg = std::stod(val);
+            else if (key == "speed_kp") parsed.speed_kp = std::stod(val);
+            else if (key == "speed_ki") parsed.speed_ki = std::stod(val);
+            else if (key == "speed_kd") parsed.speed_kd = std::stod(val);
+            else if (key == "speed_i_limit") parsed.speed_i_limit = std::stod(val);
+            else if (key == "speed_d_alpha") parsed.speed_d_alpha = std::stod(val);
+            else if (key == "w_ref_px") parsed.w_ref_px = std::stod(val);
+            else if (key == "max_wheel_pct") parsed.max_wheel_pct = std::clamp(std::stod(val), 0.0, 100.0);
+            else if (key == "wheel_slew_pct_s") parsed.wheel_slew_pct_s = std::max(0.0, std::stod(val));
+            else if (key == "turn_slow_deg") parsed.turn_slow_deg = std::max(1.0, std::stod(val));
+            else if (key == "turn_min_factor") parsed.turn_min_factor = std::clamp(std::stod(val), 0.0, 1.0);
+            else if (key == "kalman_speed_factor") parsed.kalman_speed_factor = std::clamp(std::stod(val), 0.0, 1.0);
+            else if (key == "tof_safe_mm") parsed.tof_safe_mm = std::stod(val);
+            else if (key == "tof_slow_mm") parsed.tof_slow_mm = std::stod(val);
+            else if (key == "tof_stop_mm") parsed.tof_stop_mm = std::stod(val);
+            else if (key == "tof_min_mm") parsed.tof_min_mm = std::stod(val);
+            else if (key == "obstacle_strength") parsed.obstacle_strength = std::stod(val);
+            else if (key == "obstacle_max_push") parsed.obstacle_max_push = std::stod(val);
+            else if (key == "obstacle_gain") parsed.obstacle_gain = std::stod(val);
             else if (key == "stage2_emergency_tof_stop") {
-                if (!detail::parse_bool(val, cfg.stage2_emergency_tof_stop)) {
+                if (!detail::parse_bool(val, parsed.stage2_emergency_tof_stop)) {
                     if (err) *err = "line " + std::to_string(line_no) + ": invalid bool for " + key;
                     return false;
                 }
             }
-            else if (key == "capture_dist_mm") cfg.capture_dist_mm = std::stod(val);
-            else if (key == "capture_target_w_ratio") cfg.capture_target_w_ratio = std::clamp(std::stod(val), 0.1, 1.5);
-            else if (key == "capture_max_pan_deg") cfg.capture_max_pan_deg = std::stod(val);
-            else if (key == "capture_max_err_px") cfg.capture_max_err_px = std::stod(val);
-            else if (key == "capture_hold_s") cfg.capture_hold_s = std::max(0.0, std::stod(val));
-            else if (key == "lost_coast_s") cfg.lost_coast_s = std::max(0.0, std::stod(val));
-            else if (key == "search_pan_limit_deg") cfg.search_pan_limit_deg = std::stod(val);
-            else if (key == "search_pan_rate_deg_s") cfg.search_pan_rate_deg_s = std::max(1.0, std::stod(val));
-            else if (key == "search_turn_pct") cfg.search_turn_pct = std::clamp(std::stod(val), 0.0, 50.0);
-            else if (key == "low_battery_v") cfg.low_battery_v = std::stod(val);
-            else if (key == "hw_max_wheel_cmd") cfg.hw_max_wheel_cmd = std::max(0.1, std::stod(val));
+            else if (key == "capture_dist_mm") parsed.capture_dist_mm = std::stod(val);
+            else if (key == "capture_target_w_ratio") parsed.capture_target_w_ratio = std::clamp(std::stod(val), 0.1, 1.5);
+            else if (key == "capture_max_pan_deg") parsed.capture_max_pan_deg = std::stod(val);
+            else if (key == "capture_max_err_px") parsed.capture_max_err_px = std::stod(val);
+            else if (key == "capture_hold_s") parsed.capture_hold_s = std::max(0.0, std::stod(val));
+            else if (key == "lost_coast_s") parsed.lost_coast_s = std::max(0.0, std::stod(val));
+            else if (key == "search_pan_limit_deg") parsed.search_pan_limit_deg = std::stod(val);
+            else if (key == "search_pan_rate_deg_s") parsed.search_pan_rate_deg_s = std::max(1.0, std::stod(val));
+            else if (key == "search_turn_pct") parsed.search_turn_pct = std::clamp(std::stod(val), 0.0, 50.0);
+            else if (key == "low_battery_v") parsed.low_battery_v = std::stod(val);
+            else if (key == "hw_max_wheel_cmd") parsed.hw_max_wheel_cmd = std::max(0.1, std::stod(val));
             else {
                 if (err) *err = "line " + std::to_string(line_no) + ": unknown key '" + key + "'";
                 return false;
@@ -195,6 +196,7 @@ inline bool load_control_config(const std::string& path, ControlConfig& cfg, std
             return false;
         }
     }
+    cfg = parsed;
     return true;
 }
 

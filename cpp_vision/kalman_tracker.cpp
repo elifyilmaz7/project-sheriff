@@ -49,7 +49,7 @@ void KalmanTracker::update_dt() {
     kf_.transitionMatrix.at<float>(3, 7) = 0.f;
 }
 
-bool KalmanTracker::predict(BBox& out) {
+bool KalmanTracker::predict(BBox& out, float max_w, float max_h, bool commit_state) {
     if (!active_) return false;
     update_dt();
 
@@ -62,10 +62,23 @@ bool KalmanTracker::predict(BBox& out) {
     kf_.statePost.at<float>(7) = 0.f;
 
     cv::Mat pred = kf_.predict();
-    float cx = std::clamp(pred.at<float>(0), 0.f, 640.f);
-    float cy = std::clamp(pred.at<float>(1), 0.f, 480.f);
-    float w  = std::clamp(pred.at<float>(2), 10.f, 640.f);
-    float h  = std::clamp(pred.at<float>(3), 10.f, 480.f);
+    if (commit_state) {
+        kf_.statePre.copyTo(kf_.statePost);
+        kf_.errorCovPre.copyTo(kf_.errorCovPost);
+        if (lost_count_ > 0) {
+            kf_.statePost.at<float>(4) = 0.f;
+            kf_.statePost.at<float>(5) = 0.f;
+        }
+        kf_.statePost.at<float>(6) = 0.f;
+        kf_.statePost.at<float>(7) = 0.f;
+    }
+
+    const float bound_w = std::max(10.f, max_w);
+    const float bound_h = std::max(10.f, max_h);
+    float cx = std::clamp(pred.at<float>(0), 0.f, bound_w);
+    float cy = std::clamp(pred.at<float>(1), 0.f, bound_h);
+    float w  = std::clamp(pred.at<float>(2), 10.f, bound_w);
+    float h  = std::clamp(pred.at<float>(3), 10.f, bound_h);
 
     out = {cx - w/2, cy - h/2, cx + w/2, cy + h/2};
     return true;
@@ -81,17 +94,20 @@ void KalmanTracker::update(const Detection& det) {
         kf_.statePost.at<float>(1) = cy;
         kf_.statePost.at<float>(2) = w;
         kf_.statePost.at<float>(3) = h;
-        for (int i = 4; i < 8; i++) kf_.statePost.at<float>(i) = 0;
+        for (int i = 4; i < 8; i++) kf_.statePost.at<float>(i) = 0.f;
         active_ = true;
         last_time_ = now();
     } else {
         kf_.correct(meas);
+        kf_.statePost.at<float>(6) = 0.f;
+        kf_.statePost.at<float>(7) = 0.f;
     }
     lost_count_ = 0;
     confidence_ = det.confidence;
 }
 
 void KalmanTracker::mark_missed() {
+    if (!active_) return;
     lost_count_++;
     confidence_ *= 0.80f;
     for (int i = 4; i < 8; i++)
@@ -102,12 +118,14 @@ bool KalmanTracker::is_tracking() const {
     return active_ && lost_count_ <= max_lost_;
 }
 
-bool KalmanTracker::get_bbox(BBox& out) const {
+bool KalmanTracker::get_bbox(BBox& out, float max_w, float max_h) const {
     if (!active_) return false;
-    float cx = std::clamp(kf_.statePost.at<float>(0), 0.f, 640.f);
-    float cy = std::clamp(kf_.statePost.at<float>(1), 0.f, 480.f);
-    float w  = std::clamp(kf_.statePost.at<float>(2), 10.f, 640.f);
-    float h  = std::clamp(kf_.statePost.at<float>(3), 10.f, 480.f);
+    const float bound_w = std::max(10.f, max_w);
+    const float bound_h = std::max(10.f, max_h);
+    float cx = std::clamp(kf_.statePost.at<float>(0), 0.f, bound_w);
+    float cy = std::clamp(kf_.statePost.at<float>(1), 0.f, bound_h);
+    float w  = std::clamp(kf_.statePost.at<float>(2), 10.f, bound_w);
+    float h  = std::clamp(kf_.statePost.at<float>(3), 10.f, bound_h);
     out = {cx - w/2, cy - h/2, cx + w/2, cy + h/2};
     return true;
 }
@@ -122,27 +140,37 @@ TrackResult KalmanTracker::process(const cv::Mat& frame,
                                     YoloDetector& detector,
                                     const Config& cfg,
                                     int frame_count) {
+    const float max_w = (frame.cols > 0) ? static_cast<float>(frame.cols)
+                                         : static_cast<float>(std::max(cfg.camera_w, 10));
+    const float max_h = (frame.rows > 0) ? static_cast<float>(frame.rows)
+                                         : static_cast<float>(std::max(cfg.camera_h, 10));
+    const int step_n = std::max(1, cfg.detect_every_n);
+
     // Hedef kayipken (lost_count_ > 0) her karede YOLO calistir ki hemen yakalasin veya 3 karede kessin
-    bool run_model = (frame_count % cfg.detect_every_n == 0) || !active_ || (lost_count_ > 0);
+    bool run_model = (frame_count % step_n == 0) || !active_ || (lost_count_ > 0);
     bool detected  = false;
     Detection det{};
     BBox bbox{};
 
     if (run_model) {
         if (detector.detect(frame, cfg.conf_threshold, det)) {
-            predict(bbox);
+            if (active_) {
+                predict(bbox, max_w, max_h, false);
+            }
             update(det);
+            get_bbox(bbox, max_w, max_h);
             detected = true;
-        } else {
+        } else if (active_) {
             mark_missed();
-            predict(bbox);
+            if (is_tracking()) {
+                predict(bbox, max_w, max_h, true);
+            }
         }
     } else {
-        predict(bbox);
+        predict(bbox, max_w, max_h, true);
     }
 
     if (is_tracking()) {
-        get_bbox(bbox);
         TrackState state;
         if (run_model && detected)       state = TrackState::DETECTED;
         else if (run_model && !detected) state = TrackState::LOST;

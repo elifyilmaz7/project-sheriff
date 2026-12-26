@@ -27,6 +27,7 @@ inline constexpr double BACKOFF_INITIAL_S = 1.0;       // reconnect backoff: 1s,
 inline constexpr double BACKOFF_MAX_S = 16.0;
 inline constexpr size_t MAX_EVENT_BUFFER = 200;        // bounded queue for offline events
 inline constexpr size_t MAX_ACK_CACHE = 256;           // recent cmd_ids for duplicate-safe STOP
+inline constexpr double DUPLICATE_WINDOW_S = 2.0;      // the same command after this time is a new command
 
 using SnapshotProvider = std::function<json()>;
 
@@ -68,6 +69,10 @@ public:
     VehicleLink& operator=(const VehicleLink&) = delete;
 
     bool connected() const { return connected_.load(); }
+
+    // Seconds since the last message from the server (it pings every 2 s). Shows a dead Wi-Fi
+    // link even while the socket still looks open.
+    double seconds_since_rx() const;
     VehicleLinkStats stats() const;
 
     // Queue a mission event for immediate sending (buffered if offline)
@@ -93,11 +98,12 @@ private:
         long long cmd_id = 0;
         json cmd;
         json ack;
+        std::chrono::steady_clock::time_point executed_at;
     };
 
     long long next_seq(const std::string& msg_type);
     double mission_time(const json& hw) const;
-    void cache_ack(long long cmd_id, const json& cmd, const json& ack);
+    void cache_ack(long long cmd_id, const json& cmd, const json& ack, bool clear_existing = false);
     bool sleep_while(double seconds, const std::function<bool()>& keep_waiting);
 
     SnapshotProvider get_ctrl_;
@@ -112,8 +118,10 @@ private:
 
     Validator validator_;
     std::atomic<bool> running_{false};
+    std::atomic<bool> stop_requested_{false};
     std::atomic<bool> connected_{false};
     std::chrono::steady_clock::time_point start_time_;
+    std::atomic<long long> last_rx_ms_{-1};
 
     // Separate monotonic sequence counters per message type
     mutable std::mutex seq_mutex_;

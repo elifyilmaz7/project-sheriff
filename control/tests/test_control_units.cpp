@@ -1,5 +1,7 @@
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -92,18 +94,70 @@ void test_pid_basics_and_safety() {
     EXPECT(near(windup.integral(), 0.5, 1e-9));
 }
 
+void test_config_safe_defaults() {
+    control::ControlConfig cfg;
+    EXPECT(cfg.stage == 1);
+    EXPECT(cfg.pan_sign == -1);
+    EXPECT(near(cfg.cam_kp, 0.18, 1e-9));
+    EXPECT(near(cfg.cam_ki, 0.0, 1e-9));
+    EXPECT(near(cfg.cam_kd, 0.0, 1e-9));
+    EXPECT(near(cfg.pan_deadband_px, 18.0, 1e-9));
+    EXPECT(near(cfg.pan_max_rate_deg_s, 75.0, 1e-9));
+    EXPECT(near(cfg.w_ref_px, 190.0, 1e-9));
+    EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
+    EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
+    EXPECT(near(cfg.low_battery_v, 10.2, 1e-9));
+}
+
 void test_config_loader() {
     control::ControlConfig cfg;
     std::string err;
-    bool ok = control::load_control_config("control/config/control_tuning.cfg", cfg, &err);
-    if (!ok) {
-        // Also allow running from inside control/ directory.
-        ok = control::load_control_config("config/control_tuning.cfg", cfg, &err);
+    const char* candidates[] = {
+        "control/config/control_tuning.cfg",
+        "config/control_tuning.cfg",
+        "../config/control_tuning.cfg",
+    };
+    bool ok = false;
+    for (const char* path : candidates) {
+        if (control::load_control_config(path, cfg, &err)) {
+            ok = true;
+            break;
+        }
     }
     EXPECT(ok);
     EXPECT(cfg.stage == 1);
-    EXPECT(near(cfg.hw_max_wheel_cmd, 1.5, 1e-9));
+    EXPECT(cfg.pan_sign == -1);
+    EXPECT(near(cfg.cam_kp, 0.18, 1e-9));
+    EXPECT(near(cfg.cam_ki, 0.0, 1e-9));
+    EXPECT(near(cfg.cam_kd, 0.0, 1e-9));
+    EXPECT(near(cfg.pan_deadband_px, 18.0, 1e-9));
+    EXPECT(near(cfg.pan_max_rate_deg_s, 75.0, 1e-9));
+    EXPECT(near(cfg.w_ref_px, 190.0, 1e-9));
+    EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
+    EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
     EXPECT(near(cfg.low_battery_v, 10.2, 1e-9));
+
+    // Atomic config loading: a syntax error mid-file must leave cfg unmodified.
+    control::ControlConfig before;
+    before.stage = 3;
+    before.cam_kp = 0.25;
+    before.pan_sign = -1;
+    control::ControlConfig untouched = before;
+    auto tmp_path = std::filesystem::temp_directory_path() / "sheriff_test_bad_control_tuning.cfg";
+    {
+        std::ofstream out(tmp_path);
+        out << "stage = 5\n"
+            << "cam_kp = 0.99\n"
+            << "pan_sign = 1\n"
+            << "broken_line_without_equals\n";
+    }
+    std::string bad_err;
+    EXPECT(!control::load_control_config(tmp_path.string(), untouched, &bad_err));
+    std::error_code ec;
+    std::filesystem::remove(tmp_path, ec);
+    EXPECT(untouched.stage == before.stage);
+    EXPECT(near(untouched.cam_kp, before.cam_kp, 1e-9));
+    EXPECT(untouched.pan_sign == before.pan_sign);
 }
 
 void test_stage1_pan_only() {
@@ -146,6 +200,7 @@ void test_stage1_pan_only() {
 void test_stage2_heading_only_fixed_pan() {
     control::ControlConfig cfg;
     cfg.stage = 2;
+    cfg.w_ref_px = 320.0;  // matches synthetic make_obs projection (192 / 0.60 = 320 px)
     cfg.max_wheel_pct = 50.0;
     cfg.wheel_slew_pct_s = 0.0;
     control::SheriffController ctl(cfg);
@@ -219,6 +274,7 @@ void test_stage4_pan_and_heading_together() {
 void test_stage5_capture_search_and_faults() {
     control::ControlConfig cfg;
     cfg.stage = 5;
+    cfg.w_ref_px = 320.0;  // matches synthetic make_obs projection (192 / 0.60 = 320 px)
     cfg.max_wheel_pct = 60.0;
     cfg.wheel_slew_pct_s = 0.0;
     cfg.capture_hold_s = 0.30;
@@ -298,13 +354,14 @@ void test_stage5_capture_search_and_faults() {
 }
 
 void test_esp32_serial_protocol_bridge() {
-    // Unit conversion % <-> [-1.5, +1.5]
-    EXPECT(near(control::pct_to_hw_wheel(100.0, 1.5), 1.5, 1e-9));
-    EXPECT(near(control::pct_to_hw_wheel(-50.0, 1.5), -0.75, 1e-9));
-    EXPECT(near(control::pct_to_hw_wheel(200.0, 1.5), 1.5, 1e-9));
-    EXPECT(near(control::hw_wheel_to_pct(0.75, 1.5), 50.0, 1e-9));
+    // Unit conversion % <-> [-100, +100] % (default max_hw = 100.0)
+    EXPECT(near(control::pct_to_hw_wheel(100.0), 100.0, 1e-9));
+    EXPECT(near(control::pct_to_hw_wheel(-50.0), -50.0, 1e-9));
+    EXPECT(near(control::pct_to_hw_wheel(200.0), 100.0, 1e-9));
+    EXPECT(near(control::hw_wheel_to_pct(35.0), 35.0, 1e-9));
+    EXPECT(near(control::hw_wheel_to_pct(-150.0), -100.0, 1e-9));
 
-    // Command JSON formatting includes all 5 fields and uses hw_pan_deg.
+    // Command JSON formatting includes all 5 fields, defaults to max_hw=100.0, and uses hw_pan_deg.
     control::ControlOutput cmd;
     cmd.wheel_l_pct = 50.0;
     cmd.wheel_r_pct = -20.0;
@@ -312,19 +369,19 @@ void test_esp32_serial_protocol_bridge() {
     cmd.hw_pan_deg = -15.0;
     cmd.alert = true;
     cmd.estop = false;
-    std::string json = control::format_esp32_command(cmd, 1.5);
-    EXPECT(json.find("\"vl\":0.750") != std::string::npos);
-    EXPECT(json.find("\"vr\":-0.300") != std::string::npos);
+    std::string json = control::format_esp32_command(cmd);
+    EXPECT(json.find("\"vl\":50.000") != std::string::npos);
+    EXPECT(json.find("\"vr\":-20.000") != std::string::npos);
     EXPECT(json.find("\"pan\":-15.0") != std::string::npos);
     EXPECT(json.find("\"al\":1") != std::string::npos);
     EXPECT(json.find("\"estop\":0") != std::string::npos);
 
-    // Telemetry JSON parsing from sheriff_son.ino
+    // Telemetry JSON parsing from sheriff_son.ino (percent-native default max_hw = 100.0)
     control::HwTelemetry hw;
     std::string line =
-        "{\"vl\":0.75,\"vr\":-0.30,\"m4\":[0.75,0.75,-0.30,-0.30],"
+        "{\"vl\":50.0,\"vr\":-20.0,\"m4\":[50.0,50.0,-20.0,-20.0],"
         "\"pan\":-12.5,\"tof\":[null,620,1400],\"vbat\":11.85,\"wd\":0,\"ts\":4200}";
-    EXPECT(control::parse_esp32_telemetry(line, hw, 1.5));
+    EXPECT(control::parse_esp32_telemetry(line, hw));
     EXPECT(hw.valid);
     EXPECT(near(hw.wheel_l_pct, 50.0, 0.1));
     EXPECT(near(hw.wheel_r_pct, -20.0, 0.1));
@@ -337,13 +394,49 @@ void test_esp32_serial_protocol_bridge() {
     EXPECT(hw.timestamp_ms == 4200);
 
     // SELF_CHECK lines are ignored without clobbering telemetry.
-    EXPECT(!control::parse_esp32_telemetry("{\"self_check\":\"PASS\",\"tof_ok\":[1,1,1]}", hw, 1.5));
+    EXPECT(!control::parse_esp32_telemetry("{\"self_check\":\"PASS\",\"tof_ok\":[1,1,1]}", hw));
+
+    // Truncated JSON fragments and missing mandatory fields are rejected without wiping hw.
+    EXPECT(!control::parse_esp32_telemetry("],\"vbat\":11.8,\"wd\":0,\"ts\":12345}", hw));
+    EXPECT(!control::parse_esp32_telemetry("{\"vl\":10.0,\"vr\":10.0,\"vbat\":11.8,\"wd\":0,\"ts\":5000}", hw));
+    EXPECT(!control::parse_esp32_telemetry("{\"vl\":10.0,\"vr\":10.0,\"tof\":[null,500,null],\"vbat\":11.8", hw));
+    EXPECT(hw.valid);
+    EXPECT(hw.tof_front_mm.has_value() && near(*hw.tof_front_mm, 620.0, 1e-6));
+    EXPECT(near(hw.wheel_l_pct, 50.0, 0.1));
+
+    // Non-finite values (NaN / Inf) are rejected without clobbering hw.
+    EXPECT(!control::parse_esp32_telemetry(
+        "{\"vl\":10.0,\"vr\":10.0,\"tof\":[null,500,null],\"vbat\":nan,\"wd\":0,\"ts\":5000}", hw));
+    EXPECT(!control::parse_esp32_telemetry(
+        "{\"vl\":inf,\"vr\":10.0,\"tof\":[null,500,null],\"vbat\":11.8,\"wd\":0,\"ts\":5000}", hw));
+    EXPECT(hw.valid && near(hw.battery_v, 11.85, 1e-6));
+
+    // Stale telemetry timeout protection clears frozen ToF/wheel/watchdog fields.
+    control::Esp32Serial serial;
+    control::HwTelemetry live_hw;
+    const auto t0 = control::Esp32Serial::Clock::now();
+    EXPECT(serial.telemetry_stale(1.0, t0));
+    EXPECT(serial.ingest_telemetry_line(line, live_hw, t0));
+    EXPECT(live_hw.valid);
+    EXPECT(!serial.telemetry_stale(1.0, t0 + std::chrono::milliseconds(500)));
+    EXPECT(!serial.expire_if_stale(live_hw, 1.0, t0 + std::chrono::milliseconds(500)));
+    EXPECT(live_hw.valid && live_hw.tof_front_mm.has_value());
+
+    EXPECT(serial.telemetry_stale(1.0, t0 + std::chrono::milliseconds(1100)));
+    EXPECT(serial.expire_if_stale(live_hw, 1.0, t0 + std::chrono::milliseconds(1100)));
+    EXPECT(!live_hw.valid);
+    EXPECT(!live_hw.tof_left_mm.has_value());
+    EXPECT(!live_hw.tof_front_mm.has_value());
+    EXPECT(!live_hw.tof_right_mm.has_value());
+    EXPECT(live_hw.wheel_l_pct == 0.0 && live_hw.wheel_r_pct == 0.0);
+    EXPECT(!live_hw.watchdog_tripped);
 }
 
 }  // namespace
 
 int main() {
     test_pid_basics_and_safety();
+    test_config_safe_defaults();
     test_config_loader();
     test_stage1_pan_only();
     test_stage2_heading_only_fixed_pan();

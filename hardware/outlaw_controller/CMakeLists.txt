@@ -61,6 +61,11 @@ else()
     target_compile_options(outlaw_controller PRIVATE -Wall -Wextra)
 endif()
 
+if(APPLE)
+    target_compile_definitions(imgui PRIVATE GL_SILENCE_DEPRECATION)
+    target_compile_definitions(outlaw_controller PRIVATE GL_SILENCE_DEPRECATION)
+endif()
+
 if(WIN32)
     target_link_libraries(outlaw_controller PRIVATE ws2_32)
 endif()

@@ -601,8 +601,15 @@ void load_fonts(float dpi_scale) {
 int main() {
     if (!glfwInit()) return 1;
 
+#ifdef __APPLE__
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#else
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+#endif
 #ifdef _WIN32
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
 #endif
@@ -642,7 +649,11 @@ int main() {
     apply_engineering_style(g_app.dpi_scale);
     load_fonts(g_app.dpi_scale);
     ImGui_ImplGlfw_InitForOpenGL(window, true);
+#ifdef __APPLE__
+    ImGui_ImplOpenGL3_Init("#version 150");
+#else
     ImGui_ImplOpenGL3_Init("#version 130");
+#endif
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -1061,17 +1072,18 @@ int main() {
                     ImGui::AlignTextToFramePadding();
                     ImGui::Text("%-16s", kActionLabels[i]);
                     ImGui::SameLine(dp(160.0f));
-                    std::string label = (g_app.rebinding_slot == i)
+                    const bool is_rebinding = (g_app.rebinding_slot == i);
+                    std::string label = is_rebinding
                                             ? "Press a key... (Esc cancel)"
                                             : key_name(g_app.cfg.keys[i]);
                     label += "##bind" + std::to_string(i);
-                    if (g_app.rebinding_slot == i) {
+                    if (is_rebinding) {
                         ImGui::PushStyleColor(ImGuiCol_Button, kColAccent);
                     }
                     if (ImGui::Button(label.c_str(), ImVec2(dp(220.0f), 0))) {
                         g_app.rebinding_slot = i;
                     }
-                    if (g_app.rebinding_slot == i) {
+                    if (is_rebinding) {
                         ImGui::PopStyleColor();
                     }
                 }

@@ -53,7 +53,7 @@ struct HwTelemetry {
     std::optional<double> tof_right_mm;
     double battery_v = 12.0;
     bool watchdog_tripped = false;
-    double pan_deg = 0.0;
+    double pan_deg = 0.0;       // raw ESP32 hardware angle (hw_pan_deg; sign-inverted when pan_sign = -1)
     double wheel_l_pct = 0.0;
     double wheel_r_pct = 0.0;
     uint32_t timestamp_ms = 0;

@@ -1,0 +1,4 @@
+build/
+best_*_ncnn_model/
+*.tar.gz
+*.mjpeg

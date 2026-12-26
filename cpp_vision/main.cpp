@@ -7,6 +7,7 @@
 #include "control_config.h"
 #include "esp32_serial.h"
 #include "sheriff_controller.h"
+#include "server_bridge.h"
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +31,8 @@ struct CliOptions {
     std::string model_dir;
     bool dry_run = false;
     bool headless = false;
+    std::string server_url;  // empty = work without the Server
+    std::string server_key;
 };
 
 static void print_usage(const char* prog) {
@@ -41,6 +44,8 @@ static void print_usage(const char* prog) {
         << "  --model <klasor>  NCNN model klasoru (varsayilan: types.h Config::model_dir)\n"
         << "  --dry-run         ESP32 baglamadan calistir, komutlari terminale yaz\n"
         << "  --headless        OpenCV penceresi acmadan calistir (SSH icin)\n"
+        << "  --server <adres>  Server'a baglan: ws://IP:8000/ws/vehicle (START gelene kadar arac durur)\n"
+        << "  --key <anahtar>   Server erisim anahtari (varsayilan: SHERIFF_KEY)\n"
         << "  -h, --help        Yardim\n";
 }
 
@@ -77,6 +82,14 @@ static bool parse_args(int argc, char** argv, CliOptions& opt) {
             const char* v = need_val("--model");
             if (!v) return false;
             opt.model_dir = v;
+        } else if (a == "--server") {
+            const char* v = need_val("--server");
+            if (!v) return false;
+            opt.server_url = v;
+        } else if (a == "--key") {
+            const char* v = need_val("--key");
+            if (!v) return false;
+            opt.server_key = v;
         } else if (a == "--dry-run") {
             opt.dry_run = true;
         } else if (a == "--headless") {
@@ -200,6 +213,13 @@ int main(int argc, char** argv) {
               << " | max_wheel_pct=" << ctrl_cfg.max_wheel_pct
               << "% | pan_sign=" << ctrl_cfg.pan_sign << "\n";
 
+    std::unique_ptr<ServerBridge> server;
+    if (!opt.server_url.empty()) {
+        server = std::make_unique<ServerBridge>(opt.server_url, opt.server_key, ctrl_cfg.low_battery_v);
+        std::cout << "Server modu: arac START gelene kadar durur\n";
+    }
+    control::ControlOutput last_out;
+
     cv::Mat frame;
     int frame_count = 0;
     bool last_model_missed = false;
@@ -210,7 +230,12 @@ int main(int argc, char** argv) {
     auto last_log = prev_time;
 
     while (!g_stop) {
-        if (!camera.read(frame)) continue;
+        if (!camera.read(frame)) {
+            // no picture: a STOP must still reach the motors
+            if (server && !server->mission_active() && esp32.is_open())
+                esp32.send_command(server->stopped_output(last_out));
+            continue;
+        }
 
         auto now = Clock::now();
         double dt = std::chrono::duration<double>(now - prev_time).count();
@@ -224,11 +249,19 @@ int main(int argc, char** argv) {
         TrackResult result = tracker.process(frame, detector, cfg, ++frame_count);
 
         control::TargetObs obs = build_target_obs(result, frame, last_model_missed);
-        control::ControlOutput out = controller.step(obs, hw, dt);
+        control::ControlOutput out;
+        if (!server || server->mission_active()) {
+            if (server && server->take_start()) controller.reset();
+            out = controller.step(obs, hw, dt);
+        } else {
+            out = server->stopped_output(last_out);
+        }
+        last_out = out;
 
         if (esp32.is_open()) {
             esp32.send_command(out);
         }
+        if (server) server->update(obs, hw, out);
 
         if (std::chrono::duration<double>(now - last_log).count() >= 0.2) {
             print_status(controller.stage(), obs, hw, out);

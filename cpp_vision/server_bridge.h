@@ -2,6 +2,7 @@
 // Used only when main is started with --server. Without it the program works as before.
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <mutex>
@@ -20,8 +21,10 @@ public:
     // After STOP, estop = 1 is sent for this long, then normal commands with zero wheels.
     static constexpr double ESTOP_S = 0.5;
 
-    ServerBridge(const std::string& url, const std::string& key, double low_battery_v)
+    ServerBridge(const std::string& url, const std::string& key, double low_battery_v,
+                 double w_ref_px = 190.0)
         : low_battery_v_(low_battery_v),
+          w_ref_px_(std::max(1.0, w_ref_px)),
           link_([this] { return ctrl_snapshot(); }, [this] { return ip_snapshot(); },
                 [this] { return hw_snapshot(); },
                 [this](const sheriff::json& cmd) { return on_command(cmd); }, make_config(url, key)) {
@@ -111,7 +114,7 @@ private:
         switch (s) {
             case control::MissionState::TRACK:
             case control::MissionState::AVOID:   return "PURSUIT";
-            case control::MissionState::CAPTURE: return "DOCUMENT";
+            case control::MissionState::CAPTURE: return "NOTIFY";
             case control::MissionState::LOST:    return "LOST";
             default:                             return "PATROL";  // IDLE, SEARCH, FAULT
         }
@@ -145,10 +148,19 @@ private:
 
     sheriff::json ctrl_snapshot() {
         std::lock_guard<std::mutex> lk(mtx_);
-        return {{"phase", phase_},
-                {"wheel_l", out_.wheel_l_pct},
-                {"wheel_r", out_.wheel_r_pct},
-                {"heading_err_deg", out_.heading_err_deg}};
+        sheriff::json j = {{"phase", phase_},
+                           {"wheel_l", out_.wheel_l_pct},
+                           {"wheel_r", out_.wheel_r_pct},
+                           {"heading_err_deg", out_.heading_err_deg}};
+        if (obs_.detected) {
+            double img_w = obs_.img_w > 1.0 ? obs_.img_w : 640.0;
+            double w_640 = obs_.w * (640.0 / img_w);
+            if (w_640 > 1.0) {
+                j["target_dist_m"] = std::clamp(0.60 * (w_ref_px_ / w_640), 0.20, 4.0);
+            }
+            j["target_heading_deg"] = std::clamp(out_.heading_err_deg, -180.0, 180.0);
+        }
+        return j;
     }
 
     sheriff::json ip_snapshot() {
@@ -182,6 +194,7 @@ private:
     bool low_ = false;
     bool wd_ = false;
     double low_battery_v_;
+    double w_ref_px_;
     std::string phase_ = "PATROL";
     std::optional<Clock::time_point> stopped_at_;
     control::TargetObs obs_;

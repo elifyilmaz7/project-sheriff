@@ -3,6 +3,7 @@
 #include <ixwebsocket/IXNetSystem.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -218,6 +219,9 @@ void WsTelemetryClient::ParseIncomingMessage(const std::string& raw_text) {
     }
     if (j.contains("target_dist_m") && j["target_dist_m"].is_number()) {
       pkt.target_dist_m = j["target_dist_m"].get<double>();
+    }
+    if (!pkt.target_dist_m.has_value() && pkt.visible && pkt.w_px.has_value() && *pkt.w_px > 1.0) {
+      pkt.target_dist_m = std::clamp(0.60 * (190.0 / *pkt.w_px), 0.20, 4.0);
     }
 
     if (j.contains("tof") && j["tof"].is_array() && j["tof"].size() >= 3) {

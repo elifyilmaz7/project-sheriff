@@ -13,7 +13,8 @@ Bu dosya tüm bitirme fazları boyunca kalıcı hafıza defteri olarak tutulur v
   - `bd06e91` — `Merge origin/fix/ui-ack into integration/final` (`5dbe576`)
   - `8f91564` — Faz 1 entegrasyon, protokol senkronu, güvenlik/Kalman/macOS onarımları ve Pi başlatıcı betiği.
   - `da25ce3` — Opsiyonel `swap_wheels` seri sınır desteği eklendi.
-  - *(Güncel commit)* — Doğrudan donanım testi (`vl=30 → sol ileri`, `vr=30 → sağ ileri`) sonrası `swap_wheels = false` varsayılanına çekildi.
+  - `31f97de` — Doğrudan donanım testi (`vl=30 → sol ileri`, `vr=30 → sağ ileri`) sonrası `swap_wheels = false` varsayılanına çekildi.
+  - *(Güncel commit)* — `ServerBridge` + `WsTelemetryClient` üzerinden `target_dist_m`, `target_heading_deg` ve `CAPTURE → NOTIFY` (3D OUTLAW + polis çakarı) eklendi.
 - **Not:** `main` (`02f4638`) ve uzak dallar değiştirilmedi.
 
 ---
@@ -51,6 +52,10 @@ Bu dosya tüm bitirme fazları boyunca kalıcı hafıza defteri olarak tutulur v
 - `control/include/control_config.h`, `control/config/control_tuning.cfg` — Opsiyonel `swap_wheels` eklendi; doğrudan donanım testinde (`vl=30 → sol ileri`, `vr=30 → sağ ileri`) SHERIFF L298N bağlantısının standart olduğu doğrulandığı için varsayılan `swap_wheels = false` yapıldı.
 - `control/include/esp32_serial.h`, `cpp_vision/main.cpp` — ESP32 seri sınırında simetrik TX (`vl ↔ vr`) ve RX geri-takas desteği korundu.
 - `control/tests/test_control_units.cpp` — `swap_wheels = false` varsayılanı, config parse ve `swap_wheels = true` TX/RX round-trip testleri doğrulandı (1421/1421 geçti).
+
+### Faz 1.2 — Canlı GCS 3D Hedef & Çakar Entegrasyonu
+- `cpp_vision/server_bridge.h`, `cpp_vision/main.cpp` — `ctrl_snapshot()` içine `w_ref_px` (0.60 m kalibrasyonu) tabanlı `target_dist_m` (`[0.20, 4.0]` m) ve `target_heading_deg` eklendi; `MissionState::CAPTURE` → `"NOTIFY"` eşlenerek yakalamada 3D polis çakarı aktif edildi.
+- `visualization_cpp/src/net/WsTelemetryClient.cpp` — `target_dist_m` gelmediğinde `w_px` üzerinden yedek mesafe hesabı eklendi (`DigitalTwinRenderer` 3D OUTLAW çizimi garanti altına alındı).
 
 ---
 

@@ -236,7 +236,8 @@ int main(int argc, char** argv) {
 
     std::unique_ptr<ServerBridge> server;
     if (!opt.server_url.empty()) {
-        server = std::make_unique<ServerBridge>(opt.server_url, opt.server_key, ctrl_cfg.low_battery_v);
+        server = std::make_unique<ServerBridge>(opt.server_url, opt.server_key, ctrl_cfg.low_battery_v,
+                                                ctrl_cfg.w_ref_px);
         std::cout << "Server modu: arac START gelene kadar durur\n";
     }
     control::ControlOutput last_out;

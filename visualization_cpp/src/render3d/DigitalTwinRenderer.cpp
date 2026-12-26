@@ -691,7 +691,10 @@ void DigitalTwinRenderer::RenderScene(const core::TelemetrySnapshot& snap, float
   if (has_target) {
     const float target_dist = static_cast<float>(*snap.latest->target_dist_m);
     const float err_x = snap.latest->err_x.has_value() ? static_cast<float>(*snap.latest->err_x) : 0.0f;
-    const float bearing_rad = glm::radians(pan_deg + err_x * 0.045f);
+    const float bearing_deg = snap.latest->target_heading_deg.has_value()
+                                  ? static_cast<float>(*snap.latest->target_heading_deg)
+                                  : (pan_deg + err_x * (62.0f / 640.0f));
+    const float bearing_rad = glm::radians(bearing_deg);
     outlaw_pos = glm::vec3(std::sin(bearing_rad) * target_dist, 0.0f, -std::cos(bearing_rad) * target_dist);
     outlaw_world =
         glm::translate(glm::mat4(1.0f), outlaw_pos) *

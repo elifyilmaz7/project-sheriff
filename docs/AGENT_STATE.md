@@ -14,7 +14,8 @@ Bu dosya tüm bitirme fazları boyunca kalıcı hafıza defteri olarak tutulur v
   - `8f91564` — Faz 1 entegrasyon, protokol senkronu, güvenlik/Kalman/macOS onarımları ve Pi başlatıcı betiği.
   - `da25ce3` — Opsiyonel `swap_wheels` seri sınır desteği eklendi.
   - `31f97de` — Doğrudan donanım testi (`vl=30 → sol ileri`, `vr=30 → sağ ileri`) sonrası `swap_wheels = false` varsayılanına çekildi.
-  - *(Güncel commit)* — `ServerBridge` + `WsTelemetryClient` üzerinden `target_dist_m`, `target_heading_deg` ve `CAPTURE → NOTIFY` (3D OUTLAW + polis çakarı) eklendi.
+  - `f509835` — `ServerBridge` + `WsTelemetryClient` üzerinden `target_dist_m`, `target_heading_deg` ve `CAPTURE → NOTIFY` (3D OUTLAW + polis çakarı) eklendi.
+  - *(Güncel commit)* — Faz 2: Ön ToF mesafe füzyonu, tüm aşamalarda gerçek `target_heading_deg`, 3D OUTLAW açı hizalaması ve UI varsayılan parametre senkronu.
 - **Not:** `main` (`02f4638`) ve uzak dallar değiştirilmedi.
 
 ---
@@ -57,6 +58,11 @@ Bu dosya tüm bitirme fazları boyunca kalıcı hafıza defteri olarak tutulur v
 - `cpp_vision/server_bridge.h`, `cpp_vision/main.cpp` — `ctrl_snapshot()` içine `w_ref_px` (0.60 m kalibrasyonu) tabanlı `target_dist_m` (`[0.20, 4.0]` m) ve `target_heading_deg` eklendi; `MissionState::CAPTURE` → `"NOTIFY"` eşlenerek yakalamada 3D polis çakarı aktif edildi.
 - `visualization_cpp/src/net/WsTelemetryClient.cpp` — `target_dist_m` gelmediğinde `w_px` üzerinden yedek mesafe hesabı eklendi (`DigitalTwinRenderer` 3D OUTLAW çizimi garanti altına alındı).
 
+### Faz 2 — 3D Dijital İkiz Hassasiyeti, Ön ToF Mesafe Füzyonu ve UI Hizalaması
+- `cpp_vision/server_bridge.h` — Hedef ortada & yakınken (`|pan|<=18°`, `|err_x|<=80px`, `w>=0.7*w_ref`) geçerli ön ToF (`100..1800 mm`) mesafesi `target_dist_m`'ye füzyonlandı; tüm aşamalarda (Stage 1..5) gerçek `pan + pixel_err_deg` açısı `target_heading_deg` olarak gönderildi.
+- `visualization_cpp/src/render3d/DigitalTwinRenderer.cpp` — 3D OUTLAW yön açısı doğrudan `target_heading_deg` ile çizilerek kamera görüş konisiyle birebir hizalandı.
+- `visualization_cpp/src/ui/ControlConsolePanel.hpp`, `ControlConsolePanel.cpp` — Varsayılan gösterilen `Mission Parameters / PID Gains` değerleri saha `control_tuning.cfg` değerleriyle (`w_ref=190`, `servo=0.18/0/0`, `steer=1.60/0/0.08`, `speed=0.22/0/0`, `capture_dist=0.60`, `hold=1`) hizalandı.
+
 ---
 
 ## 3. Sahada Doğrulanmış Gerçek Değerler (ASLA BOZULMAYACAKLAR)
@@ -95,13 +101,13 @@ Bu dosya tüm bitirme fazları boyunca kalıcı hafıza defteri olarak tutulur v
 - `server/tests/test_vehicle_link.py` yalnızca POSIX'te çalışır; Pi 4 veya macOS üzerinde çalıştırılıp doğrulanmalı.
 - `hardware/outlaw_controller` Windows'ta derlenip doğrulandı; gerçek macOS derleme + pencere açılış testi bekliyor.
 
-### Bekleyen Saha Testleri (Pi 4 + SHERIFF + OUTLAW)
-1. Pi 4'te `~/project-sheriff` temiz kurulumu ve `cpp_vision` + `control` + `server/tests/test_vehicle_link.py` derleme/test doğrulaması.
-2. ESP32'ye `hardware/firmware/sheriff_son/sheriff_son.ino` (`%` birimi) yüklü halde Pi 4 → ESP32 `./run_sheriff.sh 1` → `2` → `3` → `4` → `5` kademeli saha testi.
-3. `sheriff_server` + `visualization_cpp` GCS + Pi 4 `./run_sheriff.sh 5 --server ws://<SERVER_IP>:8000/ws/vehicle` tam görev testi (START/STOP, kopmada 5 sn güvenlik duruşu, canlı telemetri).
+### Bekleyen Saha Testleri (Sadece Piller Takılınca Yapılacaklar)
+1. **Sağ ToF (`tof_ok:[1,1,0]`)** kablosunu oturtup ESP32 `EN` reset sonrası `SELF_CHECK` ile `tof_ok:[1,1,1]` doğrulama.
+2. Dolu 3S pil (`~12.4–12.6V`) ile Pi 4 → ESP32 `./run_sheriff.sh 3` → `4` → `5` yer testi + motor yükünde `vcgencmd get_throttled == 0x0` teyidi.
+3. Dolu pille uçtan uca canlı görev: `sheriff_server` + `sheriff_gcs` + `outlaw_controller` + Pi 4 `./run_sheriff.sh 5 --server ws://<PC_IP>:8000/ws/vehicle --key sheriff123`.
 
 ---
 
 ## 5. Sıradaki Faz İçin Giriş Koşulu
 
-- **Faz 2 Giriş Koşulu:** `integration/final` dalı Pi 4'te derlenip `./run_sheriff.sh` ile Stage 1–5 + `sheriff_server`/GCS bağlantısı test edildiğinde (ve gerekirse dal uzak repoya pushlandığında), saha geri bildirimleri ve kalan GCS/UI/temizlik işleri için Faz 2 başlatılır.
+- **Faz 3 (Final Saha & Demo) Giriş Koşulu:** SHERIFF 3S pilleri tam şarj edilip sağ ToF `[1,1,1]` doğrulandıktan sonra yer testindeki (Stage 3–5 + canlı GCS) gözlemlere göre son ince ayar (gerekirse `HW_MIN_PWM`, `max_wheel_pct` veya `main`'e merge/PR) yapılır.

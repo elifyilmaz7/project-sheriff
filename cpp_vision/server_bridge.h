@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -154,11 +155,22 @@ private:
                            {"heading_err_deg", out_.heading_err_deg}};
         if (obs_.detected) {
             double img_w = obs_.img_w > 1.0 ? obs_.img_w : 640.0;
-            double w_640 = obs_.w * (640.0 / img_w);
-            if (w_640 > 1.0) {
+            double to_640 = 640.0 / img_w;
+            double err_x_640 = (obs_.cx - img_w * 0.5) * to_640;
+            double w_640 = obs_.w * to_640;
+
+            bool centered = (std::abs(out_.pan_deg) <= 18.0) && (std::abs(err_x_640) <= 80.0);
+            bool close_visual = (w_640 >= w_ref_px_ * 0.70);
+            bool valid_front_tof = hw_.valid && hw_.tof_front_mm.has_value() &&
+                                   *hw_.tof_front_mm >= 100.0 && *hw_.tof_front_mm <= 1800.0;
+            if (centered && close_visual && valid_front_tof) {
+                j["target_dist_m"] = *hw_.tof_front_mm / 1000.0;
+            } else if (w_640 > 1.0) {
                 j["target_dist_m"] = std::clamp(0.60 * (w_ref_px_ / w_640), 0.20, 4.0);
             }
-            j["target_heading_deg"] = std::clamp(out_.heading_err_deg, -180.0, 180.0);
+
+            double pixel_err_deg = (err_x_640 / 640.0) * 62.0;
+            j["target_heading_deg"] = std::clamp(out_.pan_deg + pixel_err_deg, -180.0, 180.0);
         }
         return j;
     }

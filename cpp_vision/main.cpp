@@ -3,6 +3,7 @@
 #include "yolo_detector.h"
 #include "kalman_tracker.h"
 #include "display.h"
+#include "mjpeg_server.h"
 
 #include "control_config.h"
 #include "esp32_serial.h"
@@ -33,6 +34,7 @@ struct CliOptions {
     std::string model_dir;
     bool dry_run = false;
     bool headless = false;
+    int stream_port = 0;     // 0 = disabled; >0 = HTTP MJPEG preview port (e.g. 8080)
     std::string server_url;  // empty = work without the Server
     std::string server_key;
 };
@@ -46,6 +48,7 @@ static void print_usage(const char* prog) {
         << "  --model <klasor>  NCNN model klasoru (varsayilan: types.h Config::model_dir)\n"
         << "  --dry-run         ESP32 baglamadan calistir, komutlari terminale yaz\n"
         << "  --headless        OpenCV penceresi acmadan calistir (SSH icin)\n"
+        << "  --stream [port]   Tarayicidan canli kamera yayini (varsayilan port: 8080)\n"
         << "  --server <adres>  Server'a baglan: ws://IP:8000/ws/vehicle (START gelene kadar arac durur)\n"
         << "  --key <anahtar>   Server erisim anahtari (varsayilan: SHERIFF_KEY)\n"
         << "  -h, --help        Yardim\n";
@@ -96,6 +99,16 @@ static bool parse_args(int argc, char** argv, CliOptions& opt) {
             opt.dry_run = true;
         } else if (a == "--headless") {
             opt.headless = true;
+        } else if (a == "--stream") {
+            int p = 8080;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                p = std::atoi(argv[++i]);
+                if (p <= 0 || p > 65535) {
+                    std::cerr << "Gecersiz --stream portu: " << argv[i] << "\n";
+                    return false;
+                }
+            }
+            opt.stream_port = p;
         } else if (a == "-h" || a == "--help") {
             print_usage(argv[0]);
             std::exit(0);
@@ -166,9 +179,42 @@ static void handle_key(int key, Config& cfg) {
         cfg.detect_every_n = std::max(cfg.detect_every_n - 1, 1);
 }
 
+static void draw_stream_overlay(cv::Mat& img, const TrackResult& result, int stage,
+                                const control::ControlOutput& out, const control::HwTelemetry& hw) {
+    // Center crosshair
+    int cx = img.cols / 2;
+    int cy = img.rows / 2;
+    cv::line(img, cv::Point(cx - 14, cy), cv::Point(cx + 14, cy), cv::Scalar(180, 180, 180), 1);
+    cv::line(img, cv::Point(cx, cy - 14), cv::Point(cx, cy + 14), cv::Scalar(180, 180, 180), 1);
+
+    if (result.has_target()) {
+        cv::Scalar col(0, 255, 0);
+        const char* tag = "YOLO";
+        if (result.state == TrackState::PREDICTED) { col = cv::Scalar(0, 255, 255); tag = "KALMAN"; }
+        else if (result.state == TrackState::LOST) { col = cv::Scalar(0, 0, 255); tag = "LOST"; }
+        const BBox& b = result.bbox;
+        cv::rectangle(img, cv::Point((int)b.x1, (int)b.y1), cv::Point((int)b.x2, (int)b.y2), col, 2);
+        char lbl[96];
+        std::snprintf(lbl, sizeof(lbl), "%s %.0f%% w=%.0fpx", tag, result.confidence * 100.f, b.width());
+        cv::putText(img, lbl, cv::Point((int)b.x1, std::max(18, (int)b.y1 - 6)),
+                    cv::FONT_HERSHEY_SIMPLEX, 0.55, col, 2);
+    }
+
+    char hud[160];
+    std::snprintf(hud, sizeof(hud), "S%d %-7s | pan=%+.1f wl=%+.0f%% wr=%+.0f%% al=%d | %.2fV",
+                  stage, control::state_name(out.state), out.pan_deg,
+                  out.wheel_l_pct, out.wheel_r_pct, out.alert ? 1 : 0,
+                  hw.valid ? hw.battery_v : 0.0);
+    cv::rectangle(img, cv::Point(0, 0), cv::Point(img.cols, 28), cv::Scalar(0, 0, 0), cv::FILLED);
+    cv::putText(img, hud, cv::Point(8, 20), cv::FONT_HERSHEY_SIMPLEX, 0.52, cv::Scalar(255, 255, 255), 1);
+}
+
 int main(int argc, char** argv) {
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+#ifndef _WIN32
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
 
     CliOptions opt;
     if (!parse_args(argc, argv, opt)) return 1;
@@ -241,6 +287,13 @@ int main(int argc, char** argv) {
                                                 ctrl_cfg.w_ref_px, ctrl_cfg.capture_dist_mm / 1000.0);
         std::cout << "Server modu: arac START gelene kadar durur\n";
     }
+    std::unique_ptr<MjpegServer> mjpeg;
+    if (opt.stream_port > 0) {
+        mjpeg = std::make_unique<MjpegServer>(opt.stream_port);
+        if (!mjpeg->start()) {
+            mjpeg.reset();
+        }
+    }
     control::ControlOutput last_out;
 
     cv::Mat frame;
@@ -251,6 +304,7 @@ int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     auto prev_time = Clock::now();
     auto last_log = prev_time;
+    auto last_stream = prev_time;
     auto last_tx_warn = prev_time - std::chrono::seconds(2);
     auto warn_serial_tx = [&]() {
         auto t_now = Clock::now();
@@ -333,12 +387,22 @@ int main(int argc, char** argv) {
             last_log = now;
         }
 
+        if (mjpeg && mjpeg->has_clients() &&
+            std::chrono::duration<double>(now - last_stream).count() >= 0.066) {
+            cv::Mat vis = frame.clone();
+            draw_stream_overlay(vis, result, controller.stage(), out, hw);
+            mjpeg->publish(vis);
+            last_stream = now;
+        }
+
         if (display) {
             int key = display->update(frame, result, cfg);
             if (key == 'q') break;
             handle_key(key, cfg);
         }
     }
+
+    if (mjpeg) mjpeg->stop();
 
     if (esp32.is_open()) {
         std::cout << "Durduruluyor: ESP32 E-STOP gonderiliyor...\n";

@@ -24,14 +24,14 @@ struct ControlConfig {
     double max_dt_s = 0.15;
 
     // Stage 1 / 4 / 5: Camera pan PID (pixel error -> deg/s)
-    double cam_kp = 0.18;
+    double cam_kp = 0.28;
     double cam_ki = 0.0;
     double cam_kd = 0.0;
     double cam_i_limit = 200.0;
     double cam_d_alpha = 0.30;
     double pan_limit_deg = 75.0;
     double pan_deadband_px = 18.0;
-    double pan_max_rate_deg_s = 75.0;
+    double pan_max_rate_deg_s = 110.0;
     int pan_sign = -1;           // +1 normal (+ = right), -1 if servo is mounted inverted
     double pan_trim_deg = 0.0;   // mechanical zero offset
 

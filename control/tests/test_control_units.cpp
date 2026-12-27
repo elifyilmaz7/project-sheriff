@@ -98,11 +98,11 @@ void test_config_safe_defaults() {
     control::ControlConfig cfg;
     EXPECT(cfg.stage == 1);
     EXPECT(cfg.pan_sign == -1);
-    EXPECT(near(cfg.cam_kp, 0.18, 1e-9));
+    EXPECT(near(cfg.cam_kp, 0.28, 1e-9));
     EXPECT(near(cfg.cam_ki, 0.0, 1e-9));
     EXPECT(near(cfg.cam_kd, 0.0, 1e-9));
     EXPECT(near(cfg.pan_deadband_px, 18.0, 1e-9));
-    EXPECT(near(cfg.pan_max_rate_deg_s, 75.0, 1e-9));
+    EXPECT(near(cfg.pan_max_rate_deg_s, 110.0, 1e-9));
     EXPECT(near(cfg.w_ref_px, 190.0, 1e-9));
     EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
     EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
@@ -131,11 +131,11 @@ void test_config_loader() {
     EXPECT(ok);
     EXPECT(cfg.stage == 1);
     EXPECT(cfg.pan_sign == -1);
-    EXPECT(near(cfg.cam_kp, 0.18, 1e-9));
+    EXPECT(near(cfg.cam_kp, 0.28, 1e-9));
     EXPECT(near(cfg.cam_ki, 0.0, 1e-9));
     EXPECT(near(cfg.cam_kd, 0.0, 1e-9));
     EXPECT(near(cfg.pan_deadband_px, 18.0, 1e-9));
-    EXPECT(near(cfg.pan_max_rate_deg_s, 75.0, 1e-9));
+    EXPECT(near(cfg.pan_max_rate_deg_s, 110.0, 1e-9));
     EXPECT(near(cfg.w_ref_px, 190.0, 1e-9));
     EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
     EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));

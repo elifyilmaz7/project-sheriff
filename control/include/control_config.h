@@ -44,12 +44,12 @@ struct ControlConfig {
     double heading_deadband_deg = 2.0;
 
     // Stage 2..5: Speed PID (box width px -> forward wheel %)
-    double speed_kp = 0.35;
+    double speed_kp = 0.25;
     double speed_ki = 0.0;
     double speed_kd = 0.0;
     double speed_i_limit = 50.0;
     double speed_d_alpha = 0.30;
-    double w_ref_px = 190.0;          // target bbox width around 0.60 m (field-verified on Pi 4 camera)
+    double w_ref_px = 390.0;          // ruler-calibrated (~175 px @ 1.00 m -> ~0.45 m capture)
     double max_wheel_pct = 48.0;      // field-tuned indoor chase speed
     double wheel_slew_pct_s = 220.0;  // max wheel % change per second (0 = unlimited)
     double turn_slow_deg = 35.0;      // reduce forward speed when heading error grows
@@ -66,8 +66,8 @@ struct ControlConfig {
     double obstacle_gain = 15.0;
     bool stage2_emergency_tof_stop = true;
 
-    // Stage 5: 0.60 m capture, alert & lost/search behavior
-    double capture_dist_mm = 650.0;         // 0.60 m target + 5 cm margin
+    // Stage 5: ~0.45 m capture, alert & lost/search behavior
+    double capture_dist_mm = 450.0;         // ~0.45 m capture distance (safely above 300 mm ToF stop)
     double capture_target_w_ratio = 0.70;   // distinguishes centered OUTLAW from a wall
     double capture_max_pan_deg = 18.0;
     double capture_max_err_px = 80.0;

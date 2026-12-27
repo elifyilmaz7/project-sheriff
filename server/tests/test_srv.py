@@ -127,10 +127,10 @@ DOC_EVENT = {"type": "event", "source": "sheriff", "seq": 9, "t": 20.60, "event"
 DOC_TELEMETRY = {"type": "telemetry", "source": "sheriff", "seq": 372, "t": 12.40, "phase": "PURSUIT",
                  "visible": True, "det_source": "YOLO", "err_x": -125, "ex_norm": -0.39, "w": 120, "conf": 0.93,
                  "target_dist_m": 1.15, "pan_deg": -12.5, "heading_err_deg": -12.5,
-                 "vl_ref": 0.68, "vr_ref": 0.36, "vl": 0.66, "vr": 0.35, "motors_m4": [0.66, 0.65, 0.35, 0.36],
+                 "wheel_l": 68, "wheel_r": 36, "motors_m4": [66, 65, 35, 36],
                  "tof": [1900, 1400, 1800], "battery_v": 11.4, "wd": 0, "capture_count_s": 0}
 DOC_TUNE = {"cmd_id": 102, "type": "TUNE_PARAMS", "servo_pid": [1.2, 0, 0.1], "steer_pid": [3.2, 0, 0.2],
-            "speed_pid": [1.5, 0.1, 0.05], "vmax": 1.5, "w_ref": 396}
+            "speed_pid": [1.5, 0.1, 0.05], "w_ref": 396}
 
 
 def test_t1_document_examples():
@@ -148,10 +148,6 @@ def test_t1_document_examples():
         assert not r["ok"] and r["reason"] == "out_of_range"
 
 
-@pytest.mark.xfail(strict=True, reason="DOCUMENT/SCHEMA MISMATCH: the examples in section 3 of the Server Module "
-                   "Documentation still use vl_ref/vr_ref/vl/vr and vmax, but schemas.h now uses wheel_l/wheel_r "
-                   "(-100..100) and has no vmax. Update the document; then this test passes and the xfail mark "
-                   "must be removed.")
 def test_t1_document_telemetry_example():
     with CppValidator() as v:
         r = v.check_vehicle(DOC_TELEMETRY)

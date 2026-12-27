@@ -26,12 +26,12 @@ ImVec4 TofColor(int mm) {
 }  // namespace
 
 void ControlConsolePanel::ResetDefaults() {
-  servo_pid_ = {0.45f, 0.02f, 0.08f};
-  steer_pid_ = {0.60f, 0.01f, 0.12f};
-  speed_pid_ = {0.80f, 0.05f, 0.04f};
-  w_ref_px_ = 400;
+  servo_pid_ = {0.18f, 0.00f, 0.00f};
+  steer_pid_ = {1.60f, 0.00f, 0.08f};
+  speed_pid_ = {0.22f, 0.00f, 0.00f};
+  w_ref_px_ = 190;
   capture_dist_m_ = 0.60f;
-  capture_time_s_ = 3;
+  capture_time_s_ = 1;
   s_active_capture_dist_m_.store(capture_dist_m_, std::memory_order_relaxed);
 }
 

@@ -25,6 +25,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(glfw imgui)
 
 find_package(OpenGL REQUIRED)
+find_package(Threads REQUIRED)
 
 add_library(imgui STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
@@ -47,8 +48,32 @@ add_executable(outlaw_controller
     udp_client.hpp
 )
 
-target_link_libraries(outlaw_controller PRIVATE imgui glfw OpenGL::GL)
+target_link_libraries(outlaw_controller PRIVATE
+    imgui
+    glfw
+    OpenGL::GL
+    Threads::Threads
+)
+
+if(MSVC)
+    target_compile_options(outlaw_controller PRIVATE /W4)
+else()
+    target_compile_options(outlaw_controller PRIVATE -Wall -Wextra)
+endif()
+
+if(APPLE)
+    target_compile_definitions(imgui PRIVATE GL_SILENCE_DEPRECATION)
+    target_compile_definitions(outlaw_controller PRIVATE GL_SILENCE_DEPRECATION)
+endif()
 
 if(WIN32)
     target_link_libraries(outlaw_controller PRIVATE ws2_32)
+endif()
+
+if(MINGW)
+    target_link_options(outlaw_controller PRIVATE
+        -static
+        -static-libgcc
+        -static-libstdc++
+    )
 endif()

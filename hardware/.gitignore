@@ -1,1 +1,6 @@
+**/secrets.h
 secrets.h
+**/build/
+outlaw_config.ini
+__pycache__/
+*.pyc

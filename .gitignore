@@ -21,6 +21,9 @@ build/
 Thumbs.db
 # Logs and generated data
 *.log
+*.db
+*.db-wal
+*.db-shm
 coverage/
 *.tmp
 # Large runtime recordings (keep intentional examples separately)

@@ -626,15 +626,20 @@ std::optional<json> VehicleLink::build_telemetry() {
     }
 }
 
-void VehicleLink::cache_ack(long long cmd_id, const json& cmd, const json& ack) {
+void VehicleLink::cache_ack(long long cmd_id, const json& cmd, const json& ack, bool clear_existing) {
     std::lock_guard<std::mutex> lock(ack_cache_mutex_);
+    if (clear_existing) {
+        ack_cache_list_.clear();
+        ack_cache_map_.clear();
+    }
     auto it = ack_cache_map_.find(cmd_id);
     if (it != ack_cache_map_.end()) {
         it->second->cmd = cmd;
         it->second->ack = ack;
+        it->second->executed_at = std::chrono::steady_clock::now();
         ack_cache_list_.splice(ack_cache_list_.end(), ack_cache_list_, it->second);
     } else {
-        ack_cache_list_.push_back(AckCacheEntry{cmd_id, cmd, ack});
+        ack_cache_list_.push_back(AckCacheEntry{cmd_id, cmd, ack, std::chrono::steady_clock::now()});
         ack_cache_map_[cmd_id] = std::prev(ack_cache_list_.end());
         while (ack_cache_list_.size() > MAX_ACK_CACHE) {
             ack_cache_map_.erase(ack_cache_list_.front().cmd_id);
@@ -644,6 +649,8 @@ void VehicleLink::cache_ack(long long cmd_id, const json& cmd, const json& ack) 
 }
 
 void VehicleLink::handle_incoming(const std::string& raw, const std::function<void(const json&)>& send_fn) {
+    last_rx_ms_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count());
     json data = json::parse(raw, nullptr, false);
     if (data.is_discarded()) {
         log_msg("WARN", "Dropped invalid JSON from server");
@@ -674,11 +681,14 @@ void VehicleLink::handle_incoming(const std::string& raw, const std::function<vo
     long long cmd_id = cmd.at("cmd_id").get<long long>();
 
     // 3. Duplicate-safe handling (critical for repeated STOP every 250 ms)
-    // Only the same command with the same cmd_id is treated as a duplicate
+    // Only the same command with the same cmd_id within DUPLICATE_WINDOW_S is a duplicate.
+    // A restarted UI counts from 1 again, so an old cmd_id must not hide a new STOP.
     {
         std::lock_guard<std::mutex> lock(ack_cache_mutex_);
         auto it = ack_cache_map_.find(cmd_id);
-        if (it != ack_cache_map_.end() && it->second->cmd == cmd) {
+        const auto now = std::chrono::steady_clock::now();
+        if (it != ack_cache_map_.end() && it->second->cmd == cmd &&
+            std::chrono::duration<double>(now - it->second->executed_at).count() < DUPLICATE_WINDOW_S) {
             json cached_ack = it->second->ack;
             send_fn(cached_ack);
             return;
@@ -704,7 +714,8 @@ void VehicleLink::handle_incoming(const std::string& raw, const std::function<vo
     if (outcome.reason) ack["reason"] = *outcome.reason;
     else ack["reason"] = nullptr;
 
-    cache_ack(cmd_id, cmd, ack);
+    const bool is_command = (cmd.value("type", "") == "COMMAND");
+    cache_ack(cmd_id, cmd, ack, is_command);
     {
         std::lock_guard<std::mutex> sl(stats_mutex_);
         stats_.commands_handled++;
@@ -719,18 +730,31 @@ bool VehicleLink::sleep_while(double seconds, const std::function<bool()>& keep_
 }
 
 void VehicleLink::run() {
+    if (stop_requested_.load()) return;
     running_.store(true);
+    if (stop_requested_.load()) {
+        running_.store(false);
+        return;
+    }
+
+    auto keep_running = [&] { return running_.load() && !stop_requested_.load(); };
     double backoff = BACKOFF_INITIAL_S;
     bool first_attempt = true;
 
     std::string display_url = ws_url_.substr(0, ws_url_.find('?'));
 
-    while (running_.load()) {
+    while (keep_running()) {
         WsClient ws(active_fd_);
         std::string err;
         log_msg("INFO", "Connecting to " + display_url + " ...");
 
         if (ws.connect(ws_url_, err)) {
+            if (!keep_running()) {
+                ws.close();
+                break;
+            }
+            last_rx_ms_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch()).count());
             connected_.store(true);
             backoff = BACKOFF_INITIAL_S;
             if (!first_attempt) {
@@ -765,14 +789,14 @@ void VehicleLink::run() {
 
             // Worker 1: flush buffered offline events + send new ones immediately
             std::thread event_thread([&] {
-                while (running_.load() && session_alive.load()) {
+                while (keep_running() && session_alive.load()) {
                     json evt;
                     {
                         std::unique_lock<std::mutex> lock(event_mutex_);
                         event_cv_.wait(lock, [&] {
-                            return !event_buffer_.empty() || !running_.load() || !session_alive.load();
+                            return !event_buffer_.empty() || !keep_running() || !session_alive.load();
                         });
-                        if (!running_.load() || !session_alive.load()) break;
+                        if (!keep_running() || !session_alive.load()) break;
                         evt = std::move(event_buffer_.front());
                         event_buffer_.pop_front();
                     }
@@ -789,7 +813,7 @@ void VehicleLink::run() {
 
             // Worker 2: telemetry at 20-30 Hz
             std::thread telemetry_thread([&] {
-                while (running_.load() && session_alive.load()) {
+                while (keep_running() && session_alive.load()) {
                     auto t0 = std::chrono::steady_clock::now();
                     if (auto pkt = build_telemetry()) {
                         if (!send_json(*pkt)) break;
@@ -798,13 +822,13 @@ void VehicleLink::run() {
                     }
                     double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
                     sleep_while(telemetry_period_s_ - elapsed,
-                                [&] { return running_.load() && session_alive.load(); });
+                                [&] { return keep_running() && session_alive.load(); });
                 }
             });
 
             // Worker 3: heartbeat at 1 Hz
             std::thread heartbeat_thread([&] {
-                while (running_.load() && session_alive.load()) {
+                while (keep_running() && session_alive.load()) {
                     json hw = get_hw_ ? get_hw_() : json::object();
                     json hb = {
                         {"type", "heartbeat"},
@@ -818,13 +842,13 @@ void VehicleLink::run() {
                         stats_.heartbeats_sent++;
                     }
                     sleep_while(HEARTBEAT_INTERVAL_S,
-                                [&] { return running_.load() && session_alive.load(); });
+                                [&] { return keep_running() && session_alive.load(); });
                 }
             });
 
             // Receive loop runs on the current thread
             std::string raw_msg;
-            while (running_.load() && session_alive.load()) {
+            while (keep_running() && session_alive.load()) {
                 if (!ws.recv_text(raw_msg, session_alive)) break;
                 handle_incoming(raw_msg, [&](const json& reply) { send_json(reply); });
             }
@@ -835,23 +859,33 @@ void VehicleLink::run() {
             heartbeat_thread.join();
 
             connected_.store(false);
-            if (running_.load()) log_msg("WARN", "Connection closed");
+            if (keep_running()) log_msg("WARN", "Connection closed");
         } else {
             log_msg("WARN", "Connect failed: " + err);
         }
 
-        if (!running_.load()) break;
+        if (!keep_running()) break;
 
         std::ostringstream oss;
         oss << std::fixed << std::setprecision(1) << "Reconnecting in " << backoff << "s ...";
         log_msg("INFO", oss.str());
 
-        sleep_while(backoff, [&] { return running_.load(); });
+        sleep_while(backoff, keep_running);
         backoff = std::min(backoff * 2.0, BACKOFF_MAX_S);
     }
+    running_.store(false);
+}
+
+double VehicleLink::seconds_since_rx() const {
+    long long last = last_rx_ms_.load();
+    if (last < 0) return 1e9;
+    long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count();
+    return static_cast<double>(now - last) / 1000.0;
 }
 
 void VehicleLink::stop() {
+    stop_requested_.store(true);
     running_.store(false);
     int fd = active_fd_.load();
     if (fd >= 0) ::shutdown(fd, SHUT_RDWR);

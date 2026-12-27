@@ -38,6 +38,10 @@ public:
         }
 
         double error_px = w_ref_px_ - box_w_px;
+        if (error_px <= 12.0) {
+            pid_.reset();
+            return 0.0;
+        }
         double integral_before = pid_.integral();
         double raw = pid_.step(error_px, dt);
         double speed = std::clamp(raw, 0.0, max_wheel_pct_);

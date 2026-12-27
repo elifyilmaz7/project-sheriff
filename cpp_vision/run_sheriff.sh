@@ -132,8 +132,8 @@ if [ "${DRY_RUN}" -eq 0 ] && [ "${SHOW_HELP}" -eq 0 ]; then
         exit 1
     fi
     if command -v stty >/dev/null 2>&1; then
-        if ! stty -F "${PORT}" -hupcl 2>/dev/null; then
-            echo "[WARN] Could not apply 'stty -F ${PORT} -hupcl' (Esp32Serial also clears HUPCL on open)." >&2
+        if ! stty -F "${PORT}" 115200 cs8 -cstopb -parenb -crtscts raw -echo -ixon -ixoff -hupcl 2>/dev/null; then
+            echo "[WARN] Could not apply 'stty -F ${PORT} 115200 raw -echo -hupcl' (Esp32Serial also configures termios on open)." >&2
         fi
         STTY_INFO="$(stty -F "${PORT}" 2>&1 | tr '\n' ' ' || true)"
         echo "[SHERIFF] Serial ${PORT}: ${STTY_INFO}"

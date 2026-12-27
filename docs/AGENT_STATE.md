@@ -8,49 +8,48 @@ Tüm takım arkadaşlarının yapay zekaları (Claude, Gemini, Codex, Cursor, An
 ## 1. Aktif Branch ve Commit Özeti
 
 - **Aktif Branch:** `integration/final` (`origin/integration/final` ile senkron; `main` `02f4638` değiştirilmedi)
-- **Birleştirme ve Commit Geçmişi (2026-12-26):**
+- **Birleştirme ve Commit Geçmişi (2026-12-26 — Faz 1 & 2):**
   - `d64ae62` — `Merge origin/hardware/cleanup-and-fixes into integration/final` (`bd79bcd`)
   - `0bab6bb` — `Merge origin/control-integration into integration/final` (`2d5d5d3`)
   - `bd06e91` — `Merge origin/fix/ui-ack into integration/final` (`5dbe576`)
   - `8f91564` — **Faz 1:** Kök temizliği, `server/vehicle_link` aktarımı, `%100` birim senkronu, güvenli varsayılanlar, seri kopma/JSON sertleştirme, Kalman düzeltmesi, `run_sheriff.sh` ve macOS OpenGL 3.2 Core.
-  - `da25ce3` — **Faz 1.1a:** Opsiyonel `swap_wheels` seri sınır desteği eklendi.
-  - `31f97de` — **Faz 1.1b:** Doğrudan donanım testi (`vl=30 → sol ileri`, `vr=30 → sağ ileri`) sonrası `swap_wheels = false` varsayılanına çekildi.
-  - `f509835` — **Faz 1.2:** 3D OUTLAW görünümü için `target_dist_m`, `target_heading_deg` ve `CAPTURE → NOTIFY` (3D polis çakarı) eklendi.
-  - `67ad5d5` — **Faz 2:** Ön ToF mesafe füzyonu, tüm aşamalarda gerçek `target_heading_deg`, 3D OUTLAW açı hizalaması ve UI varsayılan parametre senkronu.
-  - *(Güncel commit)* — `AGENTS.md` (takım AI devir notu), `.gitignore` (`*.db` çalışma veritabanı hariç tutma) ve `docs/AGENT_STATE.md` final yol haritası güncellemesi.
+  - `da25ce3` / `31f97de` — **Faz 1.1:** Opsiyonel `swap_wheels` seri sınır desteği ve canlı motor testi sonrası `swap_wheels = false`.
+  - `f509835` / `67ad5d5` — **Faz 2:** 3D OUTLAW görünümü, ön ToF mesafe füzyonu, tüm aşamalarda gerçek `target_heading_deg`, 3D açı hizalaması ve UI varsayılan parametre senkronu.
+  - `e6aeede` — `AGENTS.md` devir notu, `.gitignore` (`*.db`) ve `AGENT_STATE.md` yol haritası.
+- **Commit Geçmişi (2026-12-27 — Faz 3 Saha Testleri, V2 Kasa CAD & Canlı Yayın):**
+  - `4efe9b9` — Ters montajlı Pi kamera için yapılandırılabilir `camera_rotate_180 = true` (`Camera::read`, `control_tuning.cfg`).
+  - `04e3611` — Soğuk açılışta (`9600 → 115200`) telemetri gelmeme hatası giderildi (`run_sheriff.sh` tam `stty 115200 raw` + `esp32_serial.h` `IXOFF/IXANY` temizliği & `20 ms` yerleşme); kamera pan takibi hızlandırıldı (`cam_kp = 0.28`, `pan_max_rate_deg_s = 110`).
+  - `e9e3643` — Hedef yakınında düşük PWM motor vızıltısı (`SpeedController` `12 px` deadband) giderildi ve ToF'suz Stage 5 için `%90` görsel yakalama payı eklendi.
+  - `4559f9e` — Kovalamaca hızı artırıldı (`max_wheel_pct = 48.0`) ve Stage 5 `CAPTURE` sonrası tek karelik Kalman titreşiminde siren kesilmesi engellendi.
+  - `c7a3454` — Cetvel ölçümüyle (`100 cm @ w≈175 px`) yakalama mesafesi `~45 cm`'ye kalibre edildi (`w_ref_px = 390.0`, `capture_dist_mm = 450.0`, `speed_kp = 0.25`) ve `ServerBridge` mesafe tahmini buna senkronlandı.
+  - `7c42b02` — Kablosuz tarayıcıdan canlı kamera önizleme için sıfır bağımlılıklı HTTP MJPEG yayını (`cpp_vision/mjpeg_server.h`, `--stream [port]`) eklendi.
+  - *(Güncel commit)* — Blender'da modellenen su geçirmez **V2 üst kasa** (`hardware/cad/sheriff_shell_v2.blend`, `SHERIFF_ON_v2.stl`, `SHERIFF_ARKA_v2.stl`), `.gitignore` (`outlaw_config.ini`) ve `AGENTS.md` / `docs/AGENT_STATE.md` Faz 3 güncellemesi.
 
 ---
 
 ## 2. Tamamlanan Fazlar, Değiştirilen Dosyalar ve Canlı Doğrulamalar
 
-### Faz 0 — Salt İnceleme, Sözleşme Denetimi ve Hafıza Defteri
-- `docs/AGENT_STATE.md` — Branch haritası, saha gerçekleri ve uyumsuzluk analizi oluşturuldu.
+### Faz 1 & Faz 2 (2026-12-26)
+- Branch birleştirme, `%100` ESP32 birim uyumu, güvenli seri/JSON/Kalman/VehicleLink düzeltmeleri, `run_sheriff.sh`, macOS OpenGL 3.2 Core, 3D OUTLAW dijital ikiz + ön ToF füzyonu + `CAPTURE → NOTIFY` çakarı.
+- Canlı doğrulama: `Pi 4 → sheriff_server → sheriff_gcs` uçtan uca akış (`RTT 77 ms`, SQLite `3.151` telemetri satırı, `0` reddedilen paket).
 
-### Faz 1 — Entegrasyon Birleştirme, Protokol Senkronu ve Derleme/Güvenlik Onarımları
-- **Silinen kök dizin artıkları (5 dosya):** `CMakeLists.txt`, `main.cpp`, `server_bridge.h`, `vehicle_link.cpp`, `vehicle_link.h`
-- `server/vehicle_link.h`, `server/vehicle_link.cpp` — `seconds_since_rx()`, `DUPLICATE_WINDOW_S = 2.0`, `stop_requested_` başlangıç yarışı düzeltmesi, bağlanmada taze `last_rx_ms_` ve yeni `COMMAND` geldiğinde `ack_cache_` temizliği.
-- `control/config/control_tuning.cfg`, `control/include/control_config.h` — `hw_max_wheel_cmd = 100.0`, güvenli saha varsayılanları (`pan_sign=-1`, `cam_kp=0.18`, `pan_deadband_px=18`, `pan_max_rate_deg_s=75`, `w_ref_px=190`, `max_wheel_pct=35`, `swap_wheels=false`) ve atomik `load_control_config()`.
-- `control/include/esp32_serial.h`, `control/include/sheriff_controller.h` — `100.0` varsayılanı, `HUPCL` kapalı korundu, `VMIN=1` + `poll()` USB kopma tespiti, `1.0 s` bayat telemetri zaman aşımı, sıkı `{...}` / `NaN` JSON reddi, tampon satır hizalaması, `EPIPE`, güvenli `tcdrain()`/`tcflush()` ve opsiyonel `swap_wheels`.
-- `control/tests/test_control_units.cpp` — `1421/1421` birim testi (MSVC, GCC ve Pi 4 ARM64 GCC 14.2'de 0 uyarı/0 hata geçti).
-- `cpp_vision/kalman_tracker.h`, `cpp_vision/kalman_tracker.cpp` — `PREDICTED` karelerde `statePre` ezilme hatası giderildi, `!active_` iken `mark_missed()` engellendi, dinamik sınırlar eklendi (`vw/vh=0`, `max_lost_frames=3`, `conf_threshold=0.60f` korundu).
-- `cpp_vision/main.cpp` — Otomatik config yolu araması + bozuk mevcut config'de erken çıkış, kamera hata döngüsünde 20 ms uyku + telemetri/ServerBridge besleme + `dt` koruması, oran-sınırlı seri hata uyarısı.
-- `cpp_vision/run_sheriff.sh` (LF, `100755`) & `.gitattributes` (`*.sh text eol=lf`) — Pi 4 ön-kontrol ve tek komut başlatıcı.
-- `hardware/outlaw_controller/main.cpp`, `udp_client.hpp`, `CMakeLists.txt` — macOS OpenGL 3.2 Core Profile (`#version 150`, `GL_SILENCE_DEPRECATION`), POSIX `<netinet/in.h>` + `<sys/time.h>` ve Controls sekmesi ImGui ColorStack çökme düzeltmesi.
-
-### Faz 2 — Canlı GCS 3D Dijital İkiz, Ön ToF Mesafe Füzyonu ve UI Hizalaması
-- `cpp_vision/server_bridge.h`, `cpp_vision/main.cpp` — `w_ref_px` (0.60 m) + merkez/yakın ön ToF (`100..1800 mm`) füzyonlu `target_dist_m`, tüm aşamalarda (`Stage 1..5`) gerçek `target_heading_deg`, `CAPTURE → NOTIFY` 3D polis çakarı.
-- `visualization_cpp/src/net/WsTelemetryClient.cpp` — `target_dist_m` eksikse `w_px` yedek mesafe hesabı.
-- `visualization_cpp/src/render3d/DigitalTwinRenderer.cpp` — 3D OUTLAW açısı doğrudan `target_heading_deg` ile hizalandı.
-- `visualization_cpp/src/ui/ControlConsolePanel.hpp`, `ControlConsolePanel.cpp` — Sağ panel varsayılanları saha `control_tuning.cfg` değerleriyle hizalandı (`w_ref=190`, `servo=0.18/0/0`, `steer=1.60/0/0.08`, `speed=0.22/0/0`, `capture=0.60 m`, `hold=1 s`).
-- `AGENTS.md`, `.gitignore` — Takım AI devir dokümanı eklendi ve `*.db` runtime dosyaları git dışı bırakıldı.
-
-### 2026-12-26 Canlı Donanım & Entegrasyon Test Kanıtları
-- **Pi 4 ARM64 (`/home/serif/project-sheriff`):** `control_unit_tests` **1421/1421 PASS**, `kalman_tracker` **0 hata / 0 uyarı** derlendi; IMX708 kamera (GStreamer `640x480`) + NCNN `best_320_int8_ncnn_model` canlı çalıştı.
-- **ESP32 (`sheriff_son.ino`):** `SELF_CHECK` doğrulandı (`unit:"pct"`, `max_wheel:100`, `tel_ms:33`, `wd_ms:500`).
-- **Motor kablolaması:** `vl=30, vr=0` → sol tekerler ileri; `vl=0, vr=30` → sağ tekerler ileri (`swap_wheels = false` kesinleşti).
-- **Güç yükseltmesi:** Eski ince/uzun Dupont güç kablosuyla motor yükünde `throttled=0x50000` ve `wd=1` görülüyordu; kısa/kalın 3A Type-C kablo (Pembe=+5V, Siyah=GND) takılınca **`throttled=0x0` ve 0 adet `wd=1`** elde edildi. (Piller boşaldığı için `vbat=10.85V → 9.92V` yük çökmesi görüldü ve şarja alındı.)
-- **Uçtan Uca Canlı GCS (`Pi 4 → PC sheriff_server → PC sheriff_gcs`):** `CONNECTED`, `RTT: 77 ms`, `ACK OK (#1)`, `START/STOP` çalıştı; 3D turuncu OUTLAW + yeşil kilit halkası + yön çizgisi + `PURSUIT` / `LOCKED` canlı aktı; SQLite `test_live.db` içine **2 görev, 3.151 telemetri satırı, 55 olay** kaydedildi.
-- **Derlenen PC uygulamaları:** `server/build/Release/sheriff_server.exe`, `visualization_cpp/build/Release/sheriff_gcs.exe`, `hardware/outlaw_controller/build/outlaw_controller.exe`.
+### Faz 3 — Saha Yer Testleri (ToF'suz Tam Akış), V2 Kasa CAD ve Kablosuz Yayın (2026-12-27)
+- **Ters kamera düzeltmesi:** `cpp_vision/camera.{h,cpp}`, `control/include/control_config.h`, `control/config/control_tuning.cfg`, `cpp_vision/main.cpp` — CSI kablosunun alttan takılmaması için ters takılan kamera `camera_rotate_180 = true` ile yazılım tarafında `cv::ROTATE_180` döndürülüp HDMI monitörde canlı doğrulandı.
+- **Soğuk açılış seri port onarımı:** `cpp_vision/run_sheriff.sh` ve `control/include/esp32_serial.h` — Pi açılışında `/dev/ttyUSB0`'ın `9600 baud` kalıp ilk çalıştırmada `vbat=0.00V` vermesi sorunu kalıcı çözüldü; kısalttırılıp eklenen Micro-USB ↔ USB-A kablosu `dmesg` temiz (`0` kopma) ve `wd=0` olarak doğrulandı.
+- **Canlı yer testleri (Stage 1 → 2 → 4 → 5):**
+  - **Stage 1:** Hızlandırılan pan (`cam_kp=0.28`, `pan_max_rate_deg_s=110`) canlı doğrulandı.
+  - **Stage 2 & Stage 4:** Yerde düz sürüş ve pan + gövde birlikte takip doğrulandı; durma noktasındaki `wl=+2.2%` motor vızıltısı `SpeedController` `12 px` deadband ile sıfırlandı.
+  - **Stage 5 (`SEARCH` + `TRACK` + `CAPTURE`):** Görüş dışındayken `-60°..+60°` pan taraması, kaçan OUTLAW (aynı Wi-Fi ağında `outlaw_controller.exe` ile) takibi, vızıltısız `0.0%` duruş ve **17 satır kesintisiz `CAPTURE (al=1)` polis çakarı + buzzer** canlı doğrulandı (`throttled=0x0`, `wd=0`).
+  - **Cetvel kalibrasyonu:** `100 cm` mesafede `w ≈ 175 px` ölçüldü → `w_ref_px = 390.0`, `capture_dist_mm = 450.0`, `speed_kp = 0.25` olarak ayarlandı ve `cpp_vision/server_bridge.h` mesafe formülü güncellendi.
+  - **Kamera açısı & kablosuz canlı yayın:** Kamera ~22 cm yükseklikte yatay bakarken OUTLAW ~50–60 cm'de kadrajın altından çıktığı için RoboPan tilt ekleminden hafifçe (~10–15°) aşağı eğildi; SSH üzerinden HDMI çekmeden tarayıcıda (`http://<PI_IP>:8080/`) YOLO kutusu + `w` + HUD izlemek için `cpp_vision/mjpeg_server.h` (`--stream [port]`) eklendi ve doğrulandı.
+- **Uçtan uca tam sistem (`Pi 4 + sheriff_server.exe + sheriff_gcs.exe + outlaw_controller.exe + --stream`):** Tüm bileşenler aynı ağda (`10.197.201.148`) birlikte çalıştırılıp doğrulandı.
+- **Birim testler:** `control_unit_tests` **1440/1440 PASS** (0 uyarı, 0 hata).
+- **SHERIFF V2 3D Kasa Modeli (Blender 5.3 MCP):**
+  - `hardware/cad/sheriff_shell_v1_orig.blend` (orijinal yedek)
+  - `hardware/cad/sheriff_shell_v2.blend` (düzenlenmiş V2)
+  - `hardware/cad/SHERIFF_ON_v2.stl` (`134.13 × 152.00 × 86.40 mm`, 1406 üçgen, **0 non-manifold, 0 açık kenar**)
+  - `hardware/cad/SHERIFF_ARKA_v2.stl` (`125.00 × 152.00 × 98.40 mm`, 1118 üçgen, **0 non-manifold, 0 açık kenar**)
+  - *V2 yenilikleri:* Ön burun 3 düz dikey faset (`35° / 0° / 35°`, `29 mm` yan / `90.5 mm` orta düz yüzey) + `16.4 × 3.0 mm` Dupont yarıkları + `5.0 mm` iç destek yakaları; tavan büyük yuvarlak delik kapatılıp `20 × 4 mm` CSI yarığı + `9.5 × 5.0 mm` MG90S kablo deliği açıldı; arka anahtar boşluğu yatay `IC104` için `29.0 × 22.0 mm` daraltıldı; tüm yapıştırma çıkıntıları, teker boşlukları, yan havalandırmalar, üst çakar bloğu ve `OUTLAW` modelleri korundu.
 
 ---
 
@@ -58,55 +57,35 @@ Tüm takım arkadaşlarının yapay zekaları (Claude, Gemini, Codex, Cursor, An
 
 1. **Güç / Pi 4 Donanım:** XL4015 `5.18 V`, kısa 3A Type-C güç kablosu (Pembe=+5V, Siyah=GND), `throttled=0x0`, tam şarjlı 3S 18650 (`~12.4–12.6 V`).
 2. **ESP32 Firmware (`hardware/firmware/sheriff_son/sheriff_son.ino` + `sheriff_hw.h`):** `-100..+100 %`, `WHEEL_DEADBAND_PCT = 1.0f`, `HW_MIN_PWM = 65`, `TELEMETRY_PERIOD_MS = 33`, `WATCHDOG_TIMEOUT_MS = 500`, `LOW_BATTERY_V = 10.2f`, `LOW_BATTERY_HYST_V = 0.3f`.
-3. **Kontrol (`control/config/control_tuning.cfg` & `control_config.h`):** `pan_sign = -1`, `cam_kp = 0.18`, `cam_ki = 0.0`, `cam_kd = 0.0`, `pan_deadband_px = 18.0`, `pan_max_rate_deg_s = 75.0`, `w_ref_px = 190.0`, `max_wheel_pct = 35.0`, `hw_max_wheel_cmd = 100.0`, `swap_wheels = false`, `low_battery_v = 10.2`.
-4. **Vision & Kalman (`cpp_vision/kalman_tracker.cpp`, `types.h`):** `vw/vh = 0` (`q_svel = 0.f`), `lost_count_ > 0` hız sıfırlama + her kare YOLO, `max_lost_frames = 3`, `conf_threshold = 0.60f`, `detect_every_n = 2`.
-5. **Seri Link (`control/include/esp32_serial.h`):** `HUPCL` kapalı, `100.0` varsayılanı, USB kopma + bayat telemetri + sıkı JSON koruması.
+3. **Kontrol (`control/config/control_tuning.cfg` & `control_config.h`):** `camera_rotate_180 = true`, `pan_sign = -1`, `cam_kp = 0.28`, `cam_ki = 0.0`, `cam_kd = 0.0`, `pan_deadband_px = 18.0`, `pan_max_rate_deg_s = 110.0`, `speed_kp = 0.25`, `w_ref_px = 390.0`, `capture_dist_mm = 450.0`, `max_wheel_pct = 48.0`, `hw_max_wheel_cmd = 100.0`, `swap_wheels = false`, `low_battery_v = 10.2`.
+4. **Vision & Kalman (`cpp_vision/kalman_tracker.cpp`, `types.h`, `mjpeg_server.h`):** `vw/vh = 0` (`q_svel = 0.f`), `lost_count_ > 0` hız sıfırlama + her kare YOLO, `max_lost_frames = 3`, `conf_threshold = 0.60f`, `detect_every_n = 2`, opsiyonel `--stream [8080]` canlı önizleme.
+5. **Seri Link (`control/include/esp32_serial.h` & `run_sheriff.sh`):** Başlangıçta `stty 115200 raw -echo -ixon -ixoff -hupcl`, `HUPCL` kapalı, `20 ms` baud yerleşme + `tcflush`, USB kopma + bayat telemetri + sıkı JSON koruması.
 
 ---
 
-## 4. Açık Riskler & Fiziksel Dikkat Noktaları
+## 4. Açık Kalanlar & Dikkat Noktaları
 
-- **Sağ ToF Kablosu:** Son açılışta `tof_ok:[1,1,0]` geldi (daha önce `[1,1,1]` idi). Sağ VL53L0X (GPIO 5 XSHUT + I2C/VCC/GND) jumper'ı sabitlenip ESP32 `EN` reset atılmalı.
-- **Yerde Kalkış Torku (`HW_MIN_PWM = 65` & `max_wheel_pct = 35`):** Tekerler havada doğrulandı; gerçek zeminde araç ağır gelip kalkmazsa `control_tuning.cfg` içinde `max_wheel_pct` (`35 → 45–55`), gerekirse `sheriff_son.ino` içinde `HW_MIN_PWM` (`65 → 80–90`) yükseltilecek.
-- **3D Mesafe Kalibrasyonu:** Ön ToF merkezde gerçek mm verecek; uzaktaki görsel mesafe tahmini (`0.60 * w_ref_px / w`) gerçek 1.00 m ölçümüyle sahada teyit edilecek.
-- **POSIX `server/tests/test_vehicle_link.py` & macOS `outlaw_controller`:** Kodu doğrulandı, gerçek Linux/macOS hedefinde son çalıştırma teyidi bekliyor.
-- **Temizlik:** `control/cpp_model_training/` içindeki bayat C++ dosyaları (NCNN modeli hariç!) ve kök `sheriff.db` yerel test dosyası isteğe bağlı olarak sunum öncesi temizlenebilir.
-
----
-
-## 5. Hocaya Sunum Yol Haritası (Final Demo Roadmap)
-
-### Evre A — Mekanik & Pil Hazırlığı (Piller Dolunca, ~15 dk)
-1. 3S 18650 pilleri tam şarja ulaştır (`vbat >= 12.2 V`).
-2. **Sağ ToF** (GPIO 5) + 3 ToF sensörünü şasiye sabitle, 30 cm CSI kamera kablosunu ve üst kapağı (Pi 4 + pan servo + kamera) temizce monte et.
-3. Pi 4'te son kodu çekip derle: `cd ~/project-sheriff && git pull && cmake --build cpp_vision/build -j4`.
-4. **Çıkış kriteri:** `vcgencmd get_throttled == 0x0`, `SELF_CHECK` → `tof_ok:[1,1,1]` ve elini 3 ToF önüne tutunca `[sol, orta, sag]` canlı mm okuması.
-
-### Evre B — Kademeli Yer Testi ve Hız/PID İnce Ayarı (~30–45 dk)
-1. **Stage 1 (yerde sabit):** `./run_sheriff.sh 1` — 30 cm CSI kablosuyla pan servo ±75° takılmadan, titremeden OUTLAW'ı takip etsin.
-2. **Stage 2 (yerde düz takip, pan=0):** `./run_sheriff.sh 2` — Araç yerde rahat kalkıyor mu? Kalkmıyorsa `max_wheel_pct` (35 → 45/55) veya gerekirse `HW_MIN_PWM` ayarla; 0.60 m'de (`w ≈ 190 px`) duruş mesafesini metreyle ölç.
-3. **Stage 3 (yerde engel kaçınma):** `./run_sheriff.sh 3` — Önüne kutu/engel koyunca `< 30 cm`'de `AVOID` duruşunu, yan engellerde (sol/sağ) aksi yöne kaçışı doğrula.
-4. **Stage 4 (pan + sürüş birlikte):** `./run_sheriff.sh 4` — Sabit duran ve yavaş hareket eden OUTLAW'a doğru hem kamerayı hem gövdeyi salınımsız çevirerek yaklaşmasını doğrula.
-5. **Stage 5 (tam otonom görev):** `./run_sheriff.sh 5` — Görüş dışındayken `SEARCH` pan taraması → hedefi bulup `TRACK` → engelden `AVOID` → `0.60 m`'de durup `CAPTURE` (**polis çakarı + buzzer `al=1`**) → hedef kaçınca tekrar takip!
-6. **Güç teyidi:** 2 dakikalık kesintisiz yer sürüşü sonrası `vcgencmd get_throttled == 0x0` ve `wd=0` olmalı.
-
-### Evre C — OUTLAW + SHERIFF İki Araçlı Kovalamaca Provası (~20 dk)
-1. PC'de `outlaw_controller.exe` ile turuncu OUTLAW aracını Wi-Fi'dan (klavye/8BitDo) sürüşe hazırla (hız kademesi `%50 Indoor` veya `%75 Normal`, E-Stop çalışır durumda).
-2. OUTLAW yavaş kaçarken SHERIFF'in Stage 5'te onu virajlarda takip edip durduğunda `0.60 m`'de yakalayıp çakar + buzzer çaldığını kanıtla.
-
-### Evre D — Tam Sistem GCS + Server + Replay Sunum Provası (~20 dk)
-1. PC'de `sheriff_server.exe` + `sheriff_gcs.exe` + `outlaw_controller.exe` açık; Pi 4 `./run_sheriff.sh 5 --server ws://<PC_IP>:8000/ws/vehicle --key sheriff123` ile bağlı.
-2. Senaryo provası:
-   - Bağlantı (`PATROL`, tekerler `0%`) → UI `Start Mission` (`ACK OK`) → `SEARCH` → OUTLAW girince `PURSUIT` + 3D OUTLAW + canlı ToF/grafikler → engel kaçınma (`AVOID`) → `0.60 m` yakalama (`NOTIFY` + gerçek & 3D polis çakarı + buzzer) → UI `Stop (Space)` ile anında duruş.
-   - Bonus güvenlik demosu: Wi-Fi/Server kesilince 5 saniyede otomatik güvenlik duruşu + `http://localhost:8000/status` (`rejected: {}`) + `ws://localhost:8000/ws/replay?id=<N>&speed=1` ile kaydedilen görevin 3D tekrar oynatımı.
-
-### Evre E — Final Temizlik, `main` Birleştirme ve Sunum Günü Kontrol Listesi (~15 dk)
-1. Saha ince ayarları (`control_tuning.cfg`, gerekirse `HW_MIN_PWM`) commit + push (`integration/final`), ardından takım onayıyla `integration/final → main` PR/merge.
-2. Pi 4'te `server/tests/test_vehicle_link.py` + macOS varsa `outlaw_controller` son derleme teyidi.
-3. Sunum günü çanta kontrolü: 2 takım tam şarjlı 3S pil (SHERIFF + OUTLAW), yedek USB/jumper, sabit Wi-Fi hotspot (PC + Pi + OUTLAW aynı ağda), `sheriff_server` + `sheriff_gcs` + `outlaw_controller` hazır kısayollar.
+- **Pil Şarjı (Öncelik #1):** 2 saatlik test sonunda boşta voltaj `11.4 V`'a indiği için `%40–48` hızda sert dönüşlerde `vbat = 10.01–10.19 V` düşüşüyle geçici `[S5 FAULT]` duraksamaları görüldü. Bir sonraki test gününe **tam şarjlı (`~12.4–12.6 V`) 3S 18650** (mümkünse yedek takım ile) başlanmalı.
+- **V2 Kasa Baskısı & 3 ToF Montajı (Öncelik #2):** Eski V1 kasada ToF'lar aşağı sarkıp yere baktığı ve kabloları çıktığı için ToF'lar geçici devre dışı bırakıldı. `hardware/cad/SHERIFF_ON_v2.stl` ve `SHERIFF_ARKA_v2.stl` basılıp 3 `VL53L0X V2` takılınca ToF engel kaçınma (`Stage 3` & `Stage 5 AVOID`) devreye alınacak.
+- **Hız & `w_ref_px` Son İnce Ayar:** Pil tam dolu ve V2 kasa + eğimli kamera sabitlendiğinde, `max_wheel_pct` (`48 → 60–75%` istenirse), `w_ref_px` (`45 cm` kesin teyit) ve opsiyonel `search_turn_pct` (`0 → 20%` 360° arama) son kez sahada ayarlanacak.
+- **UI Varsayılan Parametre Senkronu (isteğe bağlı):** Saha değerleri kesinleşince `visualization_cpp/src/ui/ControlConsolePanel.{hpp,cpp}` varsayılanları da son `control_tuning.cfg` ile güncellenebilir.
+- **POSIX `server/tests/test_vehicle_link.py` & macOS `outlaw_controller`:** Final merge öncesi son hedef teyidi.
 
 ---
 
-## 6. Sıradaki Faz İçin Giriş Koşulu
+## 5. Kalan Yol Haritası (Final Demo'ya Son 3 Adım)
 
-- **Faz 3 (Evre A & B Saha Testi) Giriş Koşulu:** SHERIFF 3S pilleri tam şarj edilip sağ ToF `[1,1,1]` doğrulandığında yer testine geçilir ve saha gözlemlerine göre yalnızca gerekli ince ayarlar yapılır.
+### Evre F1 — Pil Şarjı + V2 Kasa Baskı ve Montaj
+1. SHERIFF ve OUTLAW 3S pillerini tam şarj et (`~12.4–12.6 V`).
+2. `hardware/cad/SHERIFF_ON_v2.stl` ve `hardware/cad/SHERIFF_ARKA_v2.stl` parçalarını 3D yazıcıda bas ve yapıştır.
+3. 3 adet `VL53L0X V2` sensörünü ön `35° / 0° / 35°` ince yarıklarına tak, yatay `IC104` anahtarı arka boşluğa oturt, CSI + MG90S kablolarını tavan yarıklarından geçir, kamerayı hafif aşağı (~10–15°) sabitle.
+4. **Çıkış kriteri:** Boş alanda `./run_sheriff.sh 1` → `tof_ok:[1,1,1]`, boş zeminde 3 ToF `-` veya `> 800 mm`, elini 20 cm tutunca `~200 mm`, `throttled=0x0`.
+
+### Evre F2 — ToF Engel Kaçınma (`Stage 3`) + Tam Güçlü Kovalamaca (`Stage 5`)
+1. **Stage 3 (`./run_sheriff.sh 3`):** Önüne kutu koyunca `< 30 cm`'de `AVOID` duruşunu, yan engellerde (sol/sağ) aksi yöne kaçışı doğrula.
+2. **Stage 5 (`./run_sheriff.sh 5 --stream`):** Tam dolu pille sıfır `FAULT` duraksamasıyla: `SEARCH` → `TRACK` (OUTLAW kovalamaca) → `AVOID` (engel etrafından dolanma) → `~45 cm CAPTURE` (kesintisiz polis çakarı + buzzer) → hedef kaçınca tekrar takip. Gerekirse `max_wheel_pct` / `w_ref_px` / `search_turn_pct` son ince ayarını yap.
+
+### Evre F3 — Final Sunum Provası & `main` Birleştirme
+1. PC'de `sheriff_server.exe` + `sheriff_gcs.exe` + `outlaw_controller.exe` + tarayıcıda `http://<PI_IP>:8080/` (`--stream`) ile tam sunum + `http://localhost:8000/status` + 3D `ws://localhost:8000/ws/replay?id=1&speed=1` provası.
+2. Son ayarları `integration/final`'a commit + push, takım onayıyla `integration/final → main` merge/PR.
+3. Sunum günü çanta kontrolü: 2 takım tam şarjlı 3S pil (SHERIFF + OUTLAW), yedek USB/jumper, sabit 2.4 GHz Wi-Fi hotspot, hazır kısayollar.

@@ -222,6 +222,7 @@ public:
         cfmakeraw(&tty);
         cfsetispeed(&tty, B115200);
         cfsetospeed(&tty, B115200);
+        tty.c_iflag &= ~(IXON | IXOFF | IXANY);
         tty.c_cflag = (tty.c_cflag & ~CSIZE) | CS8;
         tty.c_cflag |= (CLOCAL | CREAD);
         tty.c_cflag &= ~(PARENB | CSTOPB | CRTSCTS | HUPCL);
@@ -235,6 +236,8 @@ public:
             return false;
         }
 
+        // Allow USB-UART bridge (CP2102/CH340) to settle after 9600->115200 switch, then drop stale bytes.
+        usleep(20000);
         tcflush(fd_, TCIOFLUSH);
         rx_buf_.clear();
         has_rx_ = false;

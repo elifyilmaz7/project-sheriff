@@ -23,9 +23,10 @@ public:
     static constexpr double ESTOP_S = 0.5;
 
     ServerBridge(const std::string& url, const std::string& key, double low_battery_v,
-                 double w_ref_px = 190.0)
+                 double w_ref_px = 390.0, double ref_dist_m = 0.45)
         : low_battery_v_(low_battery_v),
           w_ref_px_(std::max(1.0, w_ref_px)),
+          ref_dist_m_(std::max(0.10, ref_dist_m)),
           link_([this] { return ctrl_snapshot(); }, [this] { return ip_snapshot(); },
                 [this] { return hw_snapshot(); },
                 [this](const sheriff::json& cmd) { return on_command(cmd); }, make_config(url, key)) {
@@ -166,7 +167,7 @@ private:
             if (centered && close_visual && valid_front_tof) {
                 j["target_dist_m"] = *hw_.tof_front_mm / 1000.0;
             } else if (w_640 > 1.0) {
-                j["target_dist_m"] = std::clamp(0.60 * (w_ref_px_ / w_640), 0.20, 4.0);
+                j["target_dist_m"] = std::clamp(ref_dist_m_ * (w_ref_px_ / w_640), 0.20, 4.0);
             }
 
             double pixel_err_deg = (err_x_640 / 640.0) * 62.0;
@@ -207,6 +208,7 @@ private:
     bool wd_ = false;
     double low_battery_v_;
     double w_ref_px_;
+    double ref_dist_m_;
     std::string phase_ = "PATROL";
     std::optional<Clock::time_point> stopped_at_;
     control::TargetObs obs_;

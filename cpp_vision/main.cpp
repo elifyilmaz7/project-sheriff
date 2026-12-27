@@ -208,7 +208,7 @@ int main(int argc, char** argv) {
     }
 
     YoloDetector  detector; if (!detector.load(cfg.model_dir)) return 1;
-    Camera        camera;   if (!camera.open(cfg.camera_w, cfg.camera_h)) return 1;
+    Camera        camera;   if (!camera.open(cfg.camera_w, cfg.camera_h, 30, ctrl_cfg.camera_rotate_180)) return 1;
     KalmanTracker tracker(cfg.max_lost_frames);
     std::unique_ptr<Display> display;
     if (!opt.headless) {
@@ -232,7 +232,8 @@ int main(int argc, char** argv) {
     std::cout << "SHERIFF Control basladi | Stage " << controller.stage()
               << " | max_wheel_pct=" << ctrl_cfg.max_wheel_pct
               << "% | pan_sign=" << ctrl_cfg.pan_sign
-              << " | swap_wheels=" << (ctrl_cfg.swap_wheels ? 1 : 0) << "\n";
+              << " | swap_wheels=" << (ctrl_cfg.swap_wheels ? 1 : 0)
+              << " | rotate_180=" << (ctrl_cfg.camera_rotate_180 ? 1 : 0) << "\n";
 
     std::unique_ptr<ServerBridge> server;
     if (!opt.server_url.empty()) {

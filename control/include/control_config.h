@@ -19,6 +19,7 @@ struct ControlConfig {
 
     // Camera geometry & timing
     double camera_hfov_deg = 62.0;
+    bool camera_rotate_180 = true;  // true when camera is mounted upside-down (CSI cable exiting top)
     double min_dt_s = 0.01;
     double max_dt_s = 0.15;
 
@@ -135,6 +136,12 @@ inline bool load_control_config(const std::string& path, ControlConfig& cfg, std
         try {
             if (key == "stage") parsed.stage = std::clamp(std::stoi(val), 1, 5);
             else if (key == "camera_hfov_deg") parsed.camera_hfov_deg = std::stod(val);
+            else if (key == "camera_rotate_180") {
+                if (!detail::parse_bool(val, parsed.camera_rotate_180)) {
+                    if (err) *err = "line " + std::to_string(line_no) + ": invalid bool for " + key;
+                    return false;
+                }
+            }
             else if (key == "min_dt_s") parsed.min_dt_s = std::stod(val);
             else if (key == "max_dt_s") parsed.max_dt_s = std::stod(val);
             else if (key == "cam_kp") parsed.cam_kp = std::stod(val);

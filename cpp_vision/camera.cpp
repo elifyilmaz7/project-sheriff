@@ -1,9 +1,10 @@
 #include "camera.h"
 #include <iostream>
 
-bool Camera::open(int width, int height, int fps) {
-    width_  = width;
-    height_ = height;
+bool Camera::open(int width, int height, int fps, bool rotate_180) {
+    width_      = width;
+    height_     = height;
+    rotate_180_ = rotate_180;
 
     // 1. GStreamer + libcamerasrc (RPi kamera)
     std::string pipeline =
@@ -41,7 +42,11 @@ bool Camera::open(int width, int height, int fps) {
 
 bool Camera::read(cv::Mat& frame) {
     cap_ >> frame;
-    return !frame.empty();
+    if (frame.empty()) return false;
+    if (rotate_180_) {
+        cv::rotate(frame, frame, cv::ROTATE_180);
+    }
+    return true;
 }
 
 void Camera::close() {

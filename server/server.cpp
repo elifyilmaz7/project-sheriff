@@ -407,7 +407,11 @@ void State::cleanup_loop() {
 
 void State::update_mission(const std::string& action, bool ok) {
     if (!ok) return;
-    if (action == "START_MISSION" && !storage.mission_id().has_value()) {
+    if (action == "START_MISSION") {
+        // the vehicle refuses START while its mission runs, so an accepted START is always a new mission.
+        // One still open here was ended by the vehicle itself (link lost): close it, do not add to it.
+        if (auto old = storage.end_mission("INTERRUPTED"))
+            std::cout << "[STORAGE] mission " << *old << " interrupted" << std::endl;
         long long mid = storage.start_mission(mission_timestamp());
         std::cout << "[STORAGE] mission " << mid << " started" << std::endl;
     } else if (action == "STOP" && storage.mission_id().has_value()) {
@@ -510,7 +514,8 @@ void run_server(const Config& cfg) {
                 std::string action;
                 { std::lock_guard<std::mutex> lk(state->commands.mtx);
                   auto it = state->commands.pending.find(msg.value("cmd_id",0LL));
-                  if (it != state->commands.pending.end())
+                  // only the first ack of a command changes the mission record
+                  if (it != state->commands.pending.end() && !it->second.acked)
                       action = it->second.data.value("action",""); }
                 state->commands.handle_ack(msg);
                 state->update_mission(action, msg.value("ok",false));
@@ -538,14 +543,15 @@ void run_server(const Config& cfg) {
 
         .onopen([state](crow::websocket::connection& conn) {
             state->ui.add(&conn);
-            std::string ls;
-            { std::lock_guard<std::mutex> lk(state->vehicle.mtx);
-              ls = (state->vehicle.connected && !state->vehicle.link_lost)
-                   ? "CONNECTED" : "LINK_LOST"; }
-            try { conn.send_text(state->monitor.link_msg(ls).dump()); } catch (...) {}
+            // the last telemetry first, then the link status: the UI takes telemetry as a sign that the
+            // link works, so an old one after LINK_LOST would show CONNECTED while the vehicle is away
             { std::lock_guard<std::mutex> lk(state->tel_mtx);
               if (!state->last_telemetry.is_null())
                   try { conn.send_text(state->last_telemetry.dump()); } catch (...) {} }
+            { std::lock_guard<std::mutex> lk(state->vehicle.mtx);
+              std::string ls = (state->vehicle.connected && !state->vehicle.link_lost)
+                               ? "CONNECTED" : "LINK_LOST";
+              try { conn.send_text(state->monitor.link_msg(ls).dump()); } catch (...) {} }
         })
 
         .onmessage([state](crow::websocket::connection& conn,

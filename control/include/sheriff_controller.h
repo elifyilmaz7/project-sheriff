@@ -328,7 +328,7 @@ private:
             heading_.hard_stop();
             out.wheel_l_pct = 0.0;
             out.wheel_r_pct = 0.0;
-            out.alert = (!obs.is_kalman) && (capture_timer_ >= cfg_.capture_hold_s);
+            out.alert = (capture_timer_ >= cfg_.capture_hold_s);
             out.state = out.alert ? MissionState::CAPTURE : MissionState::TRACK;
             return;
         }

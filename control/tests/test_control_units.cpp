@@ -104,7 +104,7 @@ void test_config_safe_defaults() {
     EXPECT(near(cfg.pan_deadband_px, 18.0, 1e-9));
     EXPECT(near(cfg.pan_max_rate_deg_s, 110.0, 1e-9));
     EXPECT(near(cfg.w_ref_px, 190.0, 1e-9));
-    EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
+    EXPECT(near(cfg.max_wheel_pct, 48.0, 1e-9));
     EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
     EXPECT(near(cfg.low_battery_v, 10.2, 1e-9));
     EXPECT(cfg.camera_rotate_180);
@@ -137,7 +137,7 @@ void test_config_loader() {
     EXPECT(near(cfg.pan_deadband_px, 18.0, 1e-9));
     EXPECT(near(cfg.pan_max_rate_deg_s, 110.0, 1e-9));
     EXPECT(near(cfg.w_ref_px, 190.0, 1e-9));
-    EXPECT(near(cfg.max_wheel_pct, 35.0, 1e-9));
+    EXPECT(near(cfg.max_wheel_pct, 48.0, 1e-9));
     EXPECT(near(cfg.hw_max_wheel_cmd, 100.0, 1e-9));
     EXPECT(near(cfg.low_battery_v, 10.2, 1e-9));
     EXPECT(cfg.camera_rotate_180);

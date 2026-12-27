@@ -317,7 +317,8 @@ private:
         bool front_is_target = centered && close_visual;
 
         bool tof_at_capture = hw.tof_front_mm.has_value() && (*hw.tof_front_mm <= cfg_.capture_dist_mm);
-        bool in_capture_zone = centered && ((front_is_target && tof_at_capture) || obs.w >= cfg_.w_ref_px);
+        bool visual_at_capture = (obs.w >= cfg_.w_ref_px * 0.90);
+        bool in_capture_zone = centered && ((front_is_target && tof_at_capture) || visual_at_capture);
 
         if (in_capture_zone) {
             if (!obs.is_kalman) {

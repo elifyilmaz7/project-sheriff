@@ -324,6 +324,17 @@ void test_stage5_capture_search_and_faults() {
     EXPECT(cap.alert);
     EXPECT(cap.state == control::MissionState::CAPTURE);
 
+    // 3b. Visual-only capture without front ToF (within 90% of w_ref_px) stops cleanly & fires alert.
+    ctl.reset();
+    control::ControlOutput vis_cap;
+    auto near_target = make_obs(0.0, 0.0, 0.63);  // w ~= 305 >= 0.90 * 320 = 288
+    for (int i = 0; i < 15; ++i) {
+        vis_cap = ctl.step(near_target, healthy_hw(std::nullopt, std::nullopt, std::nullopt), dt);
+        EXPECT(vis_cap.wheel_l_pct == 0.0 && vis_cap.wheel_r_pct == 0.0);
+    }
+    EXPECT(vis_cap.alert);
+    EXPECT(vis_cap.state == control::MissionState::CAPTURE);
+
     // 4. Target lost -> LOST coast -> SEARCH pan sweep -> re-acquisition returns to TRACK.
     control::TargetObs none;
     auto lost1 = ctl.step(none, healthy_hw(), dt);

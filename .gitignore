@@ -38,3 +38,4 @@ visualization/src-tauri/target/
 visualization_cpp/build/
 visualization_cpp/exports/
 imgui.ini
+outlaw_config.ini

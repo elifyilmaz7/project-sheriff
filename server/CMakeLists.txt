@@ -164,3 +164,25 @@ sheriff_warnings(sheriff_console)
 add_executable(sheriff_demo server_demo.cpp)
 target_link_libraries(sheriff_demo PRIVATE sheriff_validator ixwebsocket Threads::Threads)
 sheriff_warnings(sheriff_demo)
+
+# ---------- C++ tests (only with -DSHERIFF_BUILD_TESTS=ON; the programs above are built the same without it) ----------
+option(SHERIFF_BUILD_TESTS "Build the C++ tests (server_tests)" OFF)
+if(SHERIFF_BUILD_TESTS)
+  add_executable(server_tests
+    tests/test_main.cpp tests/test_tools.cpp
+    tests/test_validator.cpp tests/test_storage.cpp tests/test_mock_sheriff.cpp
+    tests/test_vehicle_link.cpp tests/test_srv.cpp tests/test_srv_server.cpp)
+  target_link_libraries(server_tests PRIVATE sheriff_storage sheriff_validator ixwebsocket Threads::Threads)
+  sheriff_warnings(server_tests)
+  # the tests run these programs
+  add_dependencies(server_tests sheriff_server mock_sheriff sheriff_cli)
+  if(NOT WIN32)
+    add_dependencies(server_tests sheriff_vehicle)
+  endif()
+
+  enable_testing()
+  foreach(group test_validator test_storage test_mock_sheriff test_vehicle_link test_srv test_srv_server)
+    add_test(NAME ${group} COMMAND server_tests ${group}::)
+    set_tests_properties(${group} PROPERTIES RUN_SERIAL TRUE TIMEOUT 1500)   # they measure times, so one by one
+  endforeach()
+endif()
